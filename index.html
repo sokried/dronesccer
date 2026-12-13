@@ -1015,8 +1015,8 @@
             <option value="8">8팀 (28경기)</option>
           </select>
         </div>
+        <button class="btn btn-primary" style="width:100%; justify-content:center; margin-bottom:10px; padding:10px; flex-shrink:0;" onclick="generateRandomSchedule()">🎲 무작위 대진표 새로 생성</button>
         <div class="scroll-area" id="teamInputsContainer"></div>
-        <button class="btn btn-primary" style="width:100%; justify-content:center; margin-top:10px; padding:10px;" onclick="generateRandomSchedule()">🎲 무작위 대진표 새로 생성</button>
       </div>
 
       <div class="card-box">
@@ -1837,12 +1837,14 @@
       const count = parseInt(document.getElementById('teamCountSelect').value, 10);
       const container = document.getElementById('teamInputsContainer');
       const defaultNames = ['A팀', 'B팀', 'C팀', 'D팀', 'E팀', 'F팀', 'G팀', 'H팀'];
+      const currentInputs = Array.from(document.querySelectorAll('.team-name-field')).map(inp => inp.value.trim());
+
       container.innerHTML = '';
       for (let i = 0; i < count; i++) {
-        const val = state.teams[i] || defaultNames[i] || `${i + 1}팀`;
+        const val = currentInputs[i] || state.teams[i] || defaultNames[i] || `${i + 1}팀`;
         const row = document.createElement('div');
         row.className = 'team-input-row';
-        row.innerHTML = `<span>${i + 1}</span><input type="text" class="team-name-field" value="${val}" />`;
+        row.innerHTML = `<span>${i + 1}</span><input type="text" class="team-name-field" value="${escapeHtml(val)}" />`;
         container.appendChild(row);
       }
     }
