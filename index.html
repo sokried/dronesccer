@@ -1,0 +1,2792 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>드론축구 전광판 & 리모컨 (하프필드 / 공식경기)</title>
+  <!-- PeerJS (WebRTC 스마트폰 리모컨 연결) -->
+  <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+  <!-- SheetJS (XLSX 엑셀 저장/불러오기 및 결과지 출력) -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg-dark: #090d16;
+      --panel-bg: #131c2e;
+      --panel-border: #263552;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Pretendard', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, sans-serif;
+      user-select: none;
+    }
+
+    body {
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ================= 상단 고정 바 ================= */
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 16px;
+      background: #0f172a;
+      border-bottom: 1px solid var(--panel-border);
+      gap: 10px;
+      flex-shrink: 0;
+      z-index: 10;
+    }
+
+    .tournament-title-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      max-width: 380px;
+    }
+
+    .tournament-title-box label {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      white-space: nowrap;
+      font-weight: 700;
+    }
+
+    .tournament-input {
+      background: #1e293b;
+      border: 1px solid #334155;
+      color: #fff;
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 0.95rem;
+      font-weight: 700;
+      width: 100%;
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      border: none;
+      border-radius: 6px;
+      padding: 7px 12px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: transform 0.08s, filter 0.15s;
+      color: #fff;
+    }
+    .btn:active { transform: scale(0.96); }
+    .btn:hover { filter: brightness(1.1); }
+    .btn-tab { background: #1e293b; border: 1px solid #334155; color: #cbd5e1; }
+    .btn-tab.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    .btn-excel-save { background: #15803d; }
+    .btn-excel-load { background: #0f766e; }
+    .btn-remote { background: #6d28d9; }
+    .btn-settings { background: #475569; border: 1px solid #64748b; }
+    .btn-manual { background: #0369a1; border: 1px solid #38bdf8; }
+    .btn-primary { background: #2563eb; }
+    .btn-warn { background: #d97706; }
+    .btn-danger { background: #b91c1c; }
+    .btn-secondary { background: #334155; }
+
+    /* ================= 뷰 전환 ================= */
+    .view-container {
+      flex: 1;
+      display: none;
+      overflow: hidden;
+      padding: 12px 16px;
+    }
+    .view-container.active {
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ================= 1. 전광판 상단 바 ================= */
+    .sb-top-strip {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 14px;
+      padding: 10px 20px;
+      margin-bottom: 12px;
+      flex-shrink: 0;
+      gap: 12px;
+    }
+
+    .match-info-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .match-pill {
+      background: #1e293b;
+      color: #38bdf8;
+      border: 1px solid #334155;
+      padding: 5px 14px;
+      border-radius: 999px;
+      font-weight: 800;
+      font-size: 1rem;
+    }
+
+    .rule-pill {
+      background: rgba(16, 185, 129, 0.16);
+      color: #34d399;
+      border: 1px solid rgba(52, 211, 153, 0.4);
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-weight: 800;
+      font-size: 0.9rem;
+    }
+
+    .set-score-pill {
+      background: #1e1b4b;
+      color: #c7d2fe;
+      border: 1px solid #4f46e5;
+      padding: 5px 14px;
+      border-radius: 10px;
+      font-weight: 900;
+      font-size: 1.05rem;
+      display: none;
+    }
+    .set-score-pill.visible {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .phase-title {
+      font-size: 1.45rem;
+      font-weight: 900;
+      color: #fde047;
+      letter-spacing: -0.5px;
+    }
+
+    .timer-control-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .timer-readout {
+      background: #05080f;
+      border: 2px solid #334155;
+      border-radius: 12px;
+      padding: 4px 20px;
+      font-size: 2.7rem;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 2px;
+      color: #ffffff;
+      min-width: 185px;
+      text-align: center;
+    }
+    .timer-readout.prep {
+      color: #facc15;
+      border-color: #eab308;
+      letter-spacing: 1px;
+    }
+    .timer-readout.urgent {
+      color: #f87171;
+      border-color: #ef4444;
+    }
+
+    .btn-start-pause {
+      padding: 12px 22px;
+      font-size: 1.15rem;
+      font-weight: 900;
+      border-radius: 12px;
+      background: #2563eb;
+      color: #fff;
+      cursor: pointer;
+      border: none;
+      box-shadow: 0 4px 15px rgba(37, 99, 235, 0.4);
+    }
+    .btn-start-pause.running {
+      background: #d97706;
+      box-shadow: 0 4px 15px rgba(217, 119, 6, 0.4);
+    }
+
+    /* ================= 2A. 하프필드 모드 (단일 초대형 상태 출력 겸 버튼) ================= */
+    .single-arena-wrapper {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+    }
+    .single-arena-wrapper.hidden { display: none; }
+
+    .giant-arena-btn {
+      flex: 1;
+      width: 100%;
+      border-radius: 24px;
+      border: 6px solid #10b981;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      transition: background-color 0.15s, border-color 0.15s, transform 0.06s;
+      padding: 20px;
+      overflow: hidden;
+    }
+    .giant-arena-btn:active { transform: scale(0.992); }
+
+    /* ================= 2B. 공식경기규정 모드 (양측 동시 공수 상황 표시창 2분할) ================= */
+    .dual-arena-wrapper {
+      flex: 1;
+      display: none;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      min-height: 0;
+    }
+    .dual-arena-wrapper.active { display: grid; }
+
+    .dual-arena-btn {
+      border-radius: 24px;
+      border: 6px solid #10b981;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      transition: background-color 0.15s, border-color 0.15s, transform 0.06s;
+      padding: 18px;
+      overflow: hidden;
+    }
+    .dual-arena-btn:active { transform: scale(0.99); }
+
+    /* 공통 상태 색상 테마 */
+    .state-idle {
+      background: linear-gradient(145deg, #0f172a, #1e293b);
+      border-color: #475569;
+    }
+    .state-prep {
+      background: linear-gradient(145deg, #422006, #713f12);
+      border-color: #facc15;
+    }
+    .state-onside {
+      background: radial-gradient(circle at center, #059669 0%, #064e3b 100%);
+      border-color: #34d399;
+      box-shadow: 0 0 40px rgba(16, 185, 129, 0.35);
+    }
+    .state-blinking {
+      border-color: #a7f3d0;
+      animation: greenTwoBlink 1s steps(1, end) 2;
+    }
+    @keyframes greenTwoBlink {
+      0%   { background: #10b981; box-shadow: 0 0 70px #34d399; }
+      50%  { background: #022c22; box-shadow: none; }
+      100% { background: #10b981; box-shadow: 0 0 70px #34d399; }
+    }
+    .state-offside {
+      background: radial-gradient(circle at center, #dc2626 0%, #7f1d1d 100%);
+      border-color: #fca5a5;
+      box-shadow: 0 0 50px rgba(239, 68, 68, 0.7);
+    }
+
+    /* 단일 모드 텍스트 스케일 */
+    .arena-status-badge {
+      font-size: 3.2rem;
+      font-weight: 900;
+      letter-spacing: 2px;
+      padding: 8px 32px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.35);
+      margin-bottom: 12px;
+      text-shadow: 0 3px 12px rgba(0,0,0,0.5);
+    }
+    .arena-team-row {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 4px;
+    }
+    .arena-inning-tag {
+      font-size: 1.45rem;
+      font-weight: 800;
+      background: rgba(255, 255, 255, 0.18);
+      padding: 6px 16px;
+      border-radius: 10px;
+    }
+    .arena-team-name {
+      font-size: 3.4rem;
+      font-weight: 900;
+      text-shadow: 0 4px 16px rgba(0,0,0,0.45);
+    }
+    .arena-giant-score {
+      font-size: 13rem;
+      font-weight: 900;
+      line-height: 0.95;
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 8px 30px rgba(0, 0, 0, 0.55);
+      margin: 6px 0;
+    }
+    .arena-guide-text {
+      font-size: 1.25rem;
+      font-weight: 700;
+      opacity: 0.92;
+      margin-top: 10px;
+      background: rgba(0, 0, 0, 0.28);
+      padding: 8px 22px;
+      border-radius: 999px;
+      text-align: center;
+    }
+
+    /* 듀얼(공식경기) 모드 텍스트 스케일 */
+    .dual-status-badge {
+      font-size: 2.1rem;
+      font-weight: 900;
+      letter-spacing: 1px;
+      padding: 6px 24px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.38);
+      margin-bottom: 10px;
+    }
+    .dual-team-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 4px;
+    }
+    .dual-color-tag {
+      font-size: 1.15rem;
+      font-weight: 900;
+      padding: 4px 12px;
+      border-radius: 8px;
+    }
+    .tag-blue { background: #2563eb; color: #fff; }
+    .tag-red { background: #dc2626; color: #fff; }
+    .dual-team-name {
+      font-size: 2.6rem;
+      font-weight: 900;
+    }
+    .dual-score {
+      font-size: 10.5rem;
+      font-weight: 900;
+      line-height: 0.95;
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 6px 24px rgba(0,0,0,0.5);
+      margin: 8px 0;
+    }
+    .dual-guide {
+      font-size: 1rem;
+      font-weight: 700;
+      background: rgba(0, 0, 0, 0.3);
+      padding: 6px 16px;
+      border-radius: 999px;
+      text-align: center;
+    }
+
+    /* 우측 하단 미세 보조 컨트롤 */
+    .mini-corner-tools {
+      position: absolute;
+      bottom: 14px;
+      right: 16px;
+      display: flex;
+      gap: 8px;
+      z-index: 5;
+    }
+    .mini-tool-btn {
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      color: #e2e8f0;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .mini-tool-btn:hover { background: rgba(15, 23, 42, 0.95); }
+
+    /* ================= 3. 대진표 & 순위표 뷰 ================= */
+    .schedule-layout {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 290px 1.25fr 1fr;
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .card-box {
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .card-title {
+      font-size: 1.05rem;
+      font-weight: 800;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--panel-border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .scroll-area {
+      flex: 1;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    .team-input-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .team-input-row span {
+      width: 24px;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      font-weight: 700;
+    }
+
+    .team-input-row input {
+      flex: 1;
+      background: #0f172a;
+      border: 1px solid #334155;
+      color: #fff;
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 0.9rem;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+
+    th, td {
+      padding: 8px 6px;
+      text-align: center;
+      border-bottom: 1px solid #24324d;
+    }
+
+    th {
+      background: #0f172a;
+      color: #94a3b8;
+      font-weight: 700;
+      position: sticky;
+      top: 0;
+      z-index: 1;
+    }
+
+    tr.match-row { cursor: pointer; transition: background 0.15s; }
+    tr.match-row:hover { background: #1e293b; }
+    tr.match-row.active-match { background: rgba(2, 132, 199, 0.28); font-weight: 700; }
+
+    .badge-status {
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+    .st-wait { background: #334155; color: #cbd5e1; }
+    .st-play { background: #0284c7; color: #fff; }
+    .st-done { background: #15803d; color: #dcfce7; }
+
+    /* ================= 4. 모달 공통 & 설정/설명서 팝업 ================= */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.82);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+
+    .modal-card {
+      background: #1e293b;
+      border: 2px solid #475569;
+      border-radius: 20px;
+      padding: 24px;
+      max-width: 560px;
+      width: 100%;
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.75);
+    }
+
+    .modal-scroll-body {
+      flex: 1;
+      overflow-y: auto;
+      padding-right: 4px;
+      text-align: left;
+    }
+
+    /* 설명서 팝업 탭 및 콘텐츠 스타일 */
+    .manual-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 14px;
+      flex-shrink: 0;
+    }
+    .manual-tab-btn {
+      padding: 10px 8px;
+      border-radius: 10px;
+      border: 2px solid #334155;
+      background: #0f172a;
+      color: #94a3b8;
+      font-size: 0.92rem;
+      font-weight: 800;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .manual-tab-btn.active {
+      background: #0284c7;
+      border-color: #38bdf8;
+      color: #fff;
+    }
+
+    .manual-section { display: none; }
+    .manual-section.active { display: block; }
+
+    .info-box {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 12px;
+      line-height: 1.6;
+    }
+    .info-box h4 {
+      color: #38bdf8;
+      font-size: 1.05rem;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .info-box p {
+      font-size: 0.92rem;
+      color: #e2e8f0;
+      margin-bottom: 10px;
+    }
+    .rule-ordered-list {
+      padding-left: 20px;
+      font-size: 0.92rem;
+      color: #f1f5f9;
+    }
+    .rule-ordered-list li {
+      margin-bottom: 8px;
+    }
+
+    /* 로컬 룰 카드 스타일 */
+    .local-rule-card {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 10px;
+      position: relative;
+    }
+    .local-rule-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      gap: 8px;
+    }
+    .local-rule-code {
+      background: #1e293b;
+      color: #fde047;
+      border: 1px solid #475569;
+      padding: 3px 10px;
+      border-radius: 6px;
+      font-size: 0.85rem;
+      font-weight: 800;
+    }
+    .local-rule-actions {
+      display: flex;
+      gap: 6px;
+    }
+    .mini-icon-btn {
+      background: #1e293b;
+      border: 1px solid #475569;
+      color: #cbd5e1;
+      padding: 3px 8px;
+      border-radius: 5px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .mini-icon-btn:hover { background: #334155; color: #fff; }
+    .mini-icon-btn.del:hover { background: #991b1b; border-color: #ef4444; }
+
+    .local-rule-text {
+      font-size: 0.9rem;
+      color: #e2e8f0;
+      line-height: 1.55;
+      margin-bottom: 8px;
+      user-select: text;
+    }
+
+    .sanction-selector-box {
+      background: #162033;
+      border: 1px dashed #475569;
+      border-radius: 8px;
+      padding: 8px 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .sanction-selector-label {
+      font-size: 0.8rem;
+      font-weight: 800;
+      color: #38bdf8;
+      margin-right: 4px;
+    }
+    .sanction-chip {
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid #475569;
+      background: #0f172a;
+      color: #94a3b8;
+      font-size: 0.8rem;
+      font-weight: 800;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .sanction-chip.selected {
+      background: #d97706;
+      border-color: #fbbf24;
+      color: #fff;
+      box-shadow: 0 0 10px rgba(245, 158, 11, 0.4);
+    }
+
+    .local-rule-edit-area {
+      width: 100%;
+      background: #1e293b;
+      border: 1px solid #38bdf8;
+      color: #fff;
+      padding: 8px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      line-height: 1.5;
+      resize: vertical;
+      min-height: 70px;
+      margin-bottom: 8px;
+      user-select: text;
+    }
+
+    /* 설정 팝업 내부 스타일 */
+    .settings-group {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 14px;
+      text-align: left;
+    }
+    .settings-label {
+      font-size: 0.95rem;
+      font-weight: 800;
+      color: #38bdf8;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .option-btn-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .opt-choice-btn {
+      padding: 12px 10px;
+      border-radius: 10px;
+      border: 2px solid #334155;
+      background: #1e293b;
+      color: #cbd5e1;
+      font-size: 0.92rem;
+      font-weight: 800;
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.15s;
+    }
+    .opt-choice-btn.selected {
+      background: rgba(37, 99, 235, 0.25);
+      border-color: #3b82f6;
+      color: #fff;
+      box-shadow: 0 0 15px rgba(59, 130, 246, 0.35);
+    }
+    .opt-choice-btn small {
+      display: block;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: #94a3b8;
+      margin-top: 3px;
+    }
+
+    /* 경기 시간 변경바(슬라이더) & 00:00 실시간 미리보기 */
+    .time-slider-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .time-preview-digital {
+      font-size: 2.6rem;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+      color: #fde047;
+      background: #05080f;
+      padding: 6px 24px;
+      border-radius: 12px;
+      border: 1px solid #475569;
+      letter-spacing: 2px;
+    }
+    .time-range-slider {
+      width: 100%;
+      accent-color: #38bdf8;
+      height: 8px;
+      cursor: pointer;
+    }
+    .time-preset-row {
+      display: flex;
+      gap: 8px;
+      width: 100%;
+      justify-content: center;
+    }
+    .preset-chip {
+      background: #1e293b;
+      border: 1px solid #475569;
+      color: #e2e8f0;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .preset-chip:hover { background: #334155; }
+
+    /* QR & 결과 팝업 */
+    .qr-box {
+      background: #fff;
+      padding: 12px;
+      border-radius: 12px;
+      display: inline-block;
+      margin: 14px 0;
+    }
+    .room-code-text {
+      font-size: 1.6rem;
+      font-weight: 900;
+      letter-spacing: 3px;
+      color: #38bdf8;
+      margin: 6px 0;
+    }
+    .result-compare-grid {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 14px;
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 16px;
+      padding: 20px;
+      margin: 18px 0;
+    }
+    .res-team-label { font-size: 0.9rem; color: #94a3b8; font-weight: 700; margin-bottom: 4px; }
+    .res-team-name { font-size: 1.6rem; font-weight: 900; color: #fff; margin-bottom: 8px; }
+    .res-team-score { font-size: 4.2rem; font-weight: 900; line-height: 1; }
+    .res-winner-banner { font-size: 1.45rem; font-weight: 900; color: #fde047; margin-bottom: 18px; }
+
+    /* ================= 5. 스마트폰 전용 리모컨 화면 ================= */
+    body.remote-mode {
+      overflow-y: auto;
+      height: 100dvh;
+      padding: 12px;
+      justify-content: space-between;
+    }
+    .remote-wrapper {
+      display: none;
+      flex-direction: column;
+      height: 100%;
+      gap: 10px;
+    }
+    body.remote-mode .top-bar,
+    body.remote-mode .view-container {
+      display: none !important;
+    }
+    body.remote-mode .remote-wrapper {
+      display: flex;
+    }
+    .remote-header {
+      background: #1e293b;
+      padding: 12px;
+      border-radius: 12px;
+      text-align: center;
+      border: 1px solid #334155;
+    }
+    .remote-single-area {
+      flex: 1;
+      display: flex;
+    }
+    .remote-dual-area {
+      flex: 1;
+      display: none;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .remote-big-btn {
+      flex: 1;
+      border: none;
+      border-radius: 20px;
+      font-size: 1.6rem;
+      font-weight: 900;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 16px;
+      color: #fff;
+    }
+    .remote-big-btn:active { transform: scale(0.97); }
+    .rm-onside { background: #059669; }
+    .rm-blinking { background: #10b981; }
+    .rm-offside { background: #dc2626; }
+    .rm-idle { background: #334155; }
+
+    .remote-sub-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .remote-sub-btn {
+      padding: 15px 10px;
+      border-radius: 12px;
+      border: none;
+      font-size: 1rem;
+      font-weight: 800;
+      color: #fff;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 상단 고정 바 (우측 끝에 [⚙️ 설정]과 [📖 설명서] 배치) -->
+  <header class="top-bar">
+    <div class="tournament-title-box">
+      <label for="tournamentNameInput">🏆 대회명</label>
+      <input type="text" id="tournamentNameInput" class="tournament-input" placeholder="예: 2026 드론축구 리그" />
+    </div>
+
+    <div class="top-actions">
+      <button class="btn btn-tab active" id="tabScoreboard" onclick="switchTab('scoreboard')">📺 전광판</button>
+      <button class="btn btn-tab" id="tabSchedule" onclick="switchTab('schedule')">📋 대진표 · 순위표</button>
+      <button class="btn btn-excel-save" onclick="exportToExcel()">📥 엑셀 저장</button>
+      <button class="btn btn-excel-load" onclick="triggerExcelLoad()">📂 엑셀 불러오기</button>
+      <input type="file" id="excelFileInput" accept=".xlsx, .xls" style="display:none" onchange="importFromExcel(event)" />
+      <button class="btn btn-remote" onclick="openRemoteModal()">📱 리모컨 QR</button>
+      <button class="btn btn-settings" onclick="openSettingsModal()">⚙️ 설정</button>
+      <button class="btn btn-manual" onclick="openManualModal()">📖 설명서</button>
+    </div>
+  </header>
+
+  <!-- 1. 전광판 화면 -->
+  <main id="viewScoreboard" class="view-container active">
+    <div class="sb-top-strip">
+      <div class="match-info-group">
+        <span class="match-pill" id="sbMatchLabel">제 1 경기 (1R)</span>
+        <span class="rule-pill" id="sbRuleBadge">하프필드 룰 · 단세트</span>
+        <span class="set-score-pill" id="sbSetScoreBadge">세트스코어 0 : 0 (1세트)</span>
+        <span class="phase-title" id="sbPhaseTitle">경기 시작 대기</span>
+      </div>
+
+      <div class="timer-control-group">
+        <div class="timer-readout" id="sbTimer">03:00</div>
+        <button class="btn-start-pause" id="btnStartPause" onclick="handleStartPauseClick()">▶ 경기 시작</button>
+        <button class="btn btn-secondary" style="padding:12px 14px;" onclick="resetCurrentMatch()">↺ 초기화</button>
+      </div>
+    </div>
+
+    <!-- [모드 A] 하프필드 룰: 단일 초대형 상태 출력 + 심판 클릭 버튼 -->
+    <div id="singleArenaWrapper" class="single-arena-wrapper">
+      <div id="giantArenaBtn" class="giant-arena-btn state-idle" onclick="handleSingleArenaClick()">
+        <div class="arena-status-badge" id="arenaStatusBadge">대기 중</div>
+
+        <div class="arena-team-row">
+          <span class="arena-inning-tag" id="arenaInningTag">선공</span>
+          <span class="arena-team-name" id="arenaTeamName">A팀</span>
+        </div>
+
+        <div class="arena-giant-score" id="arenaScore">0</div>
+
+        <div class="arena-guide-text" id="arenaGuideText">
+          상단 [▶ 경기 시작] 버튼을 누르면 예비령 후 경기가 시작됩니다
+        </div>
+
+        <div class="mini-corner-tools" onclick="event.stopPropagation()">
+          <button class="mini-tool-btn" onclick="adjustScore('active', -1)">-1점 정정</button>
+          <button class="mini-tool-btn" onclick="openResultModal(false, false)">📊 현재 스코어 확인</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- [모드 B] 공식경기규정: 양측 동시 공수 상황 표시창 2분할 -->
+    <div id="dualArenaWrapper" class="dual-arena-wrapper">
+      <!-- 좌측 팀 (BLUE) -->
+      <div id="dualBtnLeft" class="dual-arena-btn state-idle" onclick="handleDualArenaClick('first')">
+        <div class="dual-status-badge" id="dualBadgeLeft">대기 중</div>
+        <div class="dual-team-header">
+          <span class="dual-color-tag tag-blue">BLUE</span>
+          <span class="dual-team-name" id="dualNameLeft">A팀</span>
+        </div>
+        <div class="dual-score" id="dualScoreLeft">0</div>
+        <div class="dual-guide" id="dualGuideLeft">득점 시 터치 (+1점 후 오프사이드 전환)</div>
+
+        <div class="mini-corner-tools" onclick="event.stopPropagation()">
+          <button class="mini-tool-btn" onclick="adjustScore('first', -1)">-1점 정정</button>
+        </div>
+      </div>
+
+      <!-- 우측 팀 (RED) -->
+      <div id="dualBtnRight" class="dual-arena-btn state-idle" onclick="handleDualArenaClick('second')">
+        <div class="dual-status-badge" id="dualBadgeRight">대기 중</div>
+        <div class="dual-team-header">
+          <span class="dual-color-tag tag-red">RED</span>
+          <span class="dual-team-name" id="dualNameRight">F팀</span>
+        </div>
+        <div class="dual-score" id="dualScoreRight">0</div>
+        <div class="dual-guide" id="dualGuideRight">득점 시 터치 (+1점 후 오프사이드 전환)</div>
+
+        <div class="mini-corner-tools" onclick="event.stopPropagation()">
+          <button class="mini-tool-btn" onclick="adjustScore('second', -1)">-1점 정정</button>
+          <button class="mini-tool-btn" onclick="openResultModal(false, false)">📊 스코어 확인</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- 2. 대진표 & 순위표 화면 -->
+  <section id="viewSchedule" class="view-container">
+    <div class="schedule-layout">
+      <div class="card-box">
+        <div class="card-title">
+          <span>⚙️ 참가 팀 설정</span>
+          <select id="teamCountSelect" onchange="renderTeamInputs()" style="background:#0f172a; color:#fff; border:1px solid #334155; padding:3px 6px; border-radius:4px;">
+            <option value="3">3팀 (3경기)</option>
+            <option value="4">4팀 (6경기)</option>
+            <option value="5">5팀 (10경기)</option>
+            <option value="6" selected>6팀 (15경기)</option>
+            <option value="7">7팀 (21경기)</option>
+            <option value="8">8팀 (28경기)</option>
+          </select>
+        </div>
+        <div class="scroll-area" id="teamInputsContainer"></div>
+        <button class="btn btn-primary" style="width:100%; justify-content:center; margin-top:10px; padding:10px;" onclick="generateRandomSchedule()">🎲 무작위 대진표 새로 생성</button>
+      </div>
+
+      <div class="card-box">
+        <div class="card-title">
+          <span>📅 풀리그 대진표 (클릭 시 전광판 이동)</span>
+          <span id="scheduleProgressText" style="font-size:0.85rem; color:#38bdf8;">0 / 15 완료</span>
+        </div>
+        <div class="scroll-area">
+          <table>
+            <thead>
+              <tr>
+                <th>경기</th>
+                <th>라운드</th>
+                <th>팀 A (선공/BLUE)</th>
+                <th>점수 (세트)</th>
+                <th>팀 B (후공/RED)</th>
+                <th>상태</th>
+              </tr>
+            </thead>
+            <tbody id="scheduleTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card-box">
+        <div class="card-title">
+          <span>🏅 실시간 순위표</span>
+          <span style="font-size:0.75rem; color:#94a3b8;">승3 · 무1 · 패0</span>
+        </div>
+        <div class="scroll-area">
+          <table>
+            <thead>
+              <tr>
+                <th>순위</th>
+                <th>팀명</th>
+                <th>경기</th>
+                <th>승</th>
+                <th>무</th>
+                <th>패</th>
+                <th>득실</th>
+                <th>승점</th>
+              </tr>
+            </thead>
+            <tbody id="standingsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 📖 설명서 팝업 모달 (하프필드 드론 축구 / 로컬 룰 / 앱 사용방법) -->
+  <div class="modal-backdrop" id="manualModal" onclick="if(event.target.id==='manualModal') closeManualModal()">
+    <div class="modal-card" style="max-width: 720px; height: 86vh;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h3 style="font-size:1.35rem;">📖 대회 규칙 및 전광판 사용 설명서</h3>
+        <button class="btn btn-secondary" onclick="closeManualModal()">✕ 닫기</button>
+      </div>
+
+      <!-- 3개 탭 버튼 -->
+      <div class="manual-tabs">
+        <button type="button" class="manual-tab-btn active" id="mTabHalf" onclick="switchManualTab('half')">🏟️ 하프필드 드론 축구란</button>
+        <button type="button" class="manual-tab-btn" id="mTabLocal" onclick="switchManualTab('local')">⚖️ 로컬 룰 (수정·추가)</button>
+        <button type="button" class="manual-tab-btn" id="mTabUsage" onclick="switchManualTab('usage')">📱 앱 사용방법</button>
+      </div>
+
+      <div class="modal-scroll-body">
+        <!-- 탭 1: 하프필드 드론 축구 설명 -->
+        <div id="mSecHalf" class="manual-section active">
+          <div class="info-box">
+            <h4>🏟️ 하프필드 드론 축구란...</h4>
+            <p>
+              기존 드론 축구가 양 쪽 골대에서 공격과 수비가 동시에 일어나는 반면, <strong>한 쪽 진영의 골대만 활성화되어 각 팀은 공격과 수비 역할을 교대</strong>한다.
+            </p>
+            <ol class="rule-ordered-list">
+              <li>선공팀 전원은 하프라인을 넘어 스트라이커 1대가 상대팀 골대를 통과하도록 도와야 한다.</li>
+              <li>득점하게 되면 공격팀 전원은 자기진영으로 복귀해야 온사이드가 선언된다. 한 대라도 복귀하지 않거나 팀 전체가 복귀 전 하프라인을 넘어가는 경우 오프사이드 상태가 지속된다.</li>
+              <li>공수교대령이 울리면 선공팀의 득점은 더 이상 인정되지 않으며 선공팀이 자기 진영에 복귀하지 않아도 경기는 속행한다.</li>
+            </ol>
+          </div>
+        </div>
+
+        <!-- 탭 2: 로컬 룰 (대회별 명시, 제재 선택, 수정/삭제/추가 가능) -->
+        <div id="mSecLocal" class="manual-section">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
+            <span style="font-size:0.85rem; color:#94a3b8;">해당 대회에서만 적용되는 로컬 룰을 명시·선택하고 항목을 수정·삭제·추가할 수 있습니다.</span>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-secondary" style="font-size:0.78rem; padding:5px 10px;" onclick="resetLocalRulesDefault()">↺ 기본값 복원</button>
+              <button type="button" class="btn btn-primary" style="font-size:0.78rem; padding:5px 10px;" onclick="openAddLocalRuleForm()">➕ 로컬 룰 추가</button>
+            </div>
+          </div>
+
+          <!-- 새 로컬 룰 추가 입력 폼 -->
+          <div id="addLocalRuleBox" style="display:none; background:#0f172a; border:1px solid #38bdf8; border-radius:12px; padding:12px; margin-bottom:12px;">
+            <div style="font-size:0.85rem; font-weight:800; color:#38bdf8; margin-bottom:6px;">새 로컬 룰 작성</div>
+            <input type="text" id="newRuleCodeInput" placeholder="조항 번호 (예: 2. 또는 1-다.)" style="width:100%; background:#1e293b; border:1px solid #475569; color:#fff; padding:6px 10px; border-radius:6px; margin-bottom:6px; font-size:0.88rem;" />
+            <textarea id="newRuleDescInput" placeholder="로컬 룰 내용을 입력하세요..." class="local-rule-edit-area"></textarea>
+            <input type="text" id="newRuleOptionsInput" placeholder="선택 제재 항목 (쉼표로 구분, 없으면 비워두세요. 예: 경고, 패널티킥 부여)" style="width:100%; background:#1e293b; border:1px solid #475569; color:#fff; padding:6px 10px; border-radius:6px; margin-bottom:8px; font-size:0.84rem;" />
+            <div style="display:flex; justify-content:flex-end; gap:6px;">
+              <button type="button" class="btn btn-secondary" style="padding:5px 12px;" onclick="cancelAddLocalRule()">취소</button>
+              <button type="button" class="btn btn-primary" style="padding:5px 14px;" onclick="saveNewLocalRule()">저장</button>
+            </div>
+          </div>
+
+          <div id="localRulesListContainer"></div>
+        </div>
+
+        <!-- 탭 3: 앱 사용방법 요약 -->
+        <div id="mSecUsage" class="manual-section">
+          <div class="info-box">
+            <h4>1️⃣ 대회 준비 및 대진표 생성</h4>
+            <ol class="rule-ordered-list">
+              <li>상단 <strong>🏆 대회명</strong>을 입력하면 해당 대회 이름으로 브라우저에 기록이 자동 유지됩니다.</li>
+              <li><strong>📋 대진표 · 순위표</strong> 탭에서 참가 팀 수(3~8팀)와 팀명을 입력한 뒤 <strong>🎲 무작위 대진표 새로 생성</strong>을 누릅니다.</li>
+              <li><strong>⚙️ 설정</strong> 버튼에서 경기 방식(하프필드 / 공식경기규정), 세트 수(단세트 / 3세트), 경기 시간(기본 <code>03:00</code>)을 조정할 수 있습니다.</li>
+            </ol>
+          </div>
+
+          <div class="info-box">
+            <h4>2️⃣ 경기 진행 및 온사이드·오프사이드 판정</h4>
+            <ol class="rule-ordered-list">
+              <li><strong>▶ 경기 시작</strong>(단축키 <code>T</code>)을 누르면 카운트다운 숫자 없이 <strong>10초 전·5초 전 예비령 음성</strong> 후 시작령과 함께 경기가 시작됩니다.</li>
+              <li><strong>온사이드(초록 배경)</strong> 상태에서 중앙 화면(단축키 <code>Space</code>)을 누르면 <strong>+1점</strong> 후 초록색이 2회 점멸한 뒤 <strong>오프사이드(붉은 배경 + 경고음·안내음성)</strong>로 전환됩니다.</li>
+              <li>공격팀 전원이 자기진영으로 복귀하면 화면을 <strong>다시 한 번 클릭</strong>해 온사이드(초록 배경)로 해제합니다.</li>
+              <li>전반 종료 5초 전 음성 안내 후 후반으로 자동 교대되며, 경기 종료 시 최종 점수 팝업과 순위표가 자동 반영됩니다.</li>
+            </ol>
+          </div>
+
+          <div class="info-box">
+            <h4>3️⃣ 스마트폰 무선 리모컨 & 엑셀 결과지 저장</h4>
+            <ol class="rule-ordered-list">
+              <li><strong>📱 리모컨 QR</strong>을 눌러 스마트폰 카메라로 스캔하면 별도 앱 설치 없이 심판용 무선 리모컨으로 즉시 조작됩니다.</li>
+              <li><strong>📥 엑셀 저장</strong>을 누르면 순위표·대진표·로컬 룰이 담긴 <code>.xlsx</code> 결과지가 저장되며, <strong>📂 엑셀 불러오기</strong>로 언제든 이어서 진행할 수 있습니다.</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ⚙️ 경기 규칙 및 시간 설정 팝업 모달 -->
+  <div class="modal-backdrop" id="settingsModal" onclick="if(event.target.id==='settingsModal') closeSettingsModal()">
+    <div class="modal-card" style="max-width: 520px;">
+      <h3 style="font-size:1.35rem; margin-bottom:14px;">⚙️ 경기 방식 및 시간 설정</h3>
+
+      <div class="settings-group">
+        <div class="settings-label">
+          <span>1. 경기 진행 규정</span>
+          <span style="font-size:0.78rem; color:#94a3b8;">화면 및 판정 방식</span>
+        </div>
+        <div class="option-btn-grid">
+          <button type="button" class="opt-choice-btn selected" id="optRuleHalf" onclick="selectSettingRule('half')">
+            🏟️ 하프필드 룰 (기본)
+            <small>전·후반 공수교대 단일 상황창</small>
+          </button>
+          <button type="button" class="opt-choice-btn" id="optRuleOfficial" onclick="selectSettingRule('official')">
+            ⚔️ 공식경기규정
+            <small>양측 동시 공수 · 녹색창 2분할</small>
+          </button>
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <div class="settings-label">
+          <span>2. 세트 운영 방식</span>
+          <span style="font-size:0.78rem; color:#94a3b8;">FIDA 표준 3세트 지원</span>
+        </div>
+        <div class="option-btn-grid">
+          <button type="button" class="opt-choice-btn selected" id="optSet1" onclick="selectSettingSets(1)">
+            1️⃣ 단세트 경기 (기본)
+            <small>1세트 종료 시 승패 확정</small>
+          </button>
+          <button type="button" class="opt-choice-btn" id="optSet3" onclick="selectSettingSets(3)">
+            3️⃣ 3세트 경기 (2선승제)
+            <small>세트스코어 집계 및 표시</small>
+          </button>
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <div class="settings-label">
+          <span>3. 경기 시간 조정</span>
+          <span id="timeModeDesc" style="font-size:0.78rem; color:#fde047;">하프필드: 전반/후반 각 절반 적용</span>
+        </div>
+        <div class="time-slider-box">
+          <div class="time-preview-digital" id="settingsTimePreview">03:00</div>
+          <input type="range" id="settingsTimeSlider" class="time-range-slider" min="30" max="600" step="10" value="180" oninput="onSettingsTimeSlide(this.value)" />
+          <div class="time-preset-row">
+            <button type="button" class="preset-chip" onclick="setSettingsTimePreset(120)">02:00</button>
+            <button type="button" class="preset-chip" onclick="setSettingsTimePreset(180)" style="border-color:#fde047; color:#fde047;">03:00 (기본)</button>
+            <button type="button" class="preset-chip" onclick="setSettingsTimePreset(240)">04:00</button>
+            <button type="button" class="preset-chip" onclick="setSettingsTimePreset(300)">05:00</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex; gap:10px; justify-content:center; margin-top:16px;">
+        <button class="btn btn-secondary" style="padding:11px 20px; font-size:0.95rem;" onclick="closeSettingsModal()">취소</button>
+        <button class="btn btn-primary" style="padding:11px 26px; font-size:1rem;" onclick="applySettings()">✅ 설정 적용하기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 세트 종료 / 경기 종료 양팀 점수 결과 팝업 -->
+  <div class="modal-backdrop" id="resultModal">
+    <div class="modal-card">
+      <div style="font-size:1rem; color:#38bdf8; font-weight:800;" id="resModalMatchTitle">제 1 경기 종료</div>
+      <h2 style="font-size:1.7rem; margin-top:4px;" id="resModalMainHeading">최종 경기 결과</h2>
+      <div id="resSetSummaryText" style="font-size:1.05rem; color:#c7d2fe; font-weight:800; margin-top:6px; display:none;">세트 스코어 1 : 0</div>
+
+      <div class="result-compare-grid">
+        <div>
+          <div class="res-team-label" id="resFirstRole">팀 A</div>
+          <div class="res-team-name" id="resFirstName">A팀</div>
+          <div class="res-team-score" style="color:#60a5fa;" id="resFirstScore">0</div>
+        </div>
+        <div style="font-size:2rem; font-weight:900; color:#64748b;">VS</div>
+        <div>
+          <div class="res-team-label" id="resSecondRole">팀 B</div>
+          <div class="res-team-name" id="resSecondName">B팀</div>
+          <div class="res-team-score" style="color:#f87171;" id="resSecondScore">0</div>
+        </div>
+      </div>
+
+      <div class="res-winner-banner" id="resWinnerText">무승부</div>
+
+      <div style="display:flex; gap:10px; justify-content:center;">
+        <button class="btn btn-secondary" style="padding:12px 20px; font-size:1rem;" onclick="closeResultModalOnly()">닫기</button>
+        <button class="btn btn-warn" id="btnNextSetModal" style="padding:12px 24px; font-size:1.05rem; display:none;" onclick="startNextSet()">▶ 다음 세트 준비</button>
+        <button class="btn btn-primary" id="btnNextMatchModal" style="padding:12px 24px; font-size:1.05rem;" onclick="confirmAndGoNextMatch()">✅ 결과 확정 · 다음 경기로</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- QR코드 리모컨 모달 -->
+  <div class="modal-backdrop" id="remoteModal" onclick="if(event.target.id==='remoteModal') this.classList.remove('open')">
+    <div class="modal-card">
+      <h3 style="font-size:1.2rem; margin-bottom:6px;">📱 스마트폰 심판 리모컨 연결</h3>
+      <p style="font-size:0.85rem; color:#94a3b8;">스마트폰 카메라로 QR코드를 스캔하면 리모컨이 바로 열립니다.</p>
+      <div class="qr-box">
+        <img id="qrImage" src="" alt="리모컨 QR코드" width="200" height="200" />
+      </div>
+      <div style="font-size:0.85rem; color:#cbd5e1;">연결 방 코드</div>
+      <div class="room-code-text" id="roomCodeDisplay">----</div>
+      <div id="remoteConnStatus" style="font-size:0.85rem; color:#fbbf24; margin-bottom:14px;">리모컨 대기 중...</div>
+      <button class="btn btn-secondary" style="width:100%; justify-content:center;" onclick="document.getElementById('remoteModal').classList.remove('open')">닫기</button>
+    </div>
+  </div>
+
+  <!-- 스마트폰 리모컨 전용 UI -->
+  <div class="remote-wrapper">
+    <div class="remote-header">
+      <div id="rmTournamentName" style="font-size:0.8rem; color:#94a3b8;">드론축구 리모컨</div>
+      <div id="rmMatchInfo" style="font-size:1.1rem; font-weight:900; color:#fde047; margin-top:2px;">연결 확인 중...</div>
+      <div id="rmConnBadge" style="font-size:0.75rem; color:#38bdf8; margin-top:2px;">PC 전광판과 동기화 중</div>
+    </div>
+
+    <div id="rmSingleArea" class="remote-single-area">
+      <button id="rmGiantBtn" class="remote-big-btn rm-idle" onclick="sendRemoteCmd('singleClick')">
+        <span id="rmStateLabel" style="font-size:1.9rem;">대기 중</span>
+        <span id="rmTeamScore" style="font-size:3rem;">A팀 : 0점</span>
+        <span id="rmHintText" style="font-size:0.85rem; opacity:0.9;">터치 시 득점(+1) 또는 온사이드 복귀</span>
+      </button>
+    </div>
+
+    <div id="rmDualArea" class="remote-dual-area">
+      <button id="rmDualLeftBtn" class="remote-big-btn rm-idle" onclick="sendRemoteCmd('dualLeft')">
+        <span id="rmDualLeftState" style="font-size:1.2rem;">대기</span>
+        <span id="rmDualLeftName" style="font-size:1.4rem;">BLUE</span>
+        <span id="rmDualLeftScore" style="font-size:3.2rem;">0</span>
+      </button>
+      <button id="rmDualRightBtn" class="remote-big-btn rm-idle" onclick="sendRemoteCmd('dualRight')">
+        <span id="rmDualRightState" style="font-size:1.2rem;">대기</span>
+        <span id="rmDualRightName" style="font-size:1.4rem;">RED</span>
+        <span id="rmDualRightScore" style="font-size:3.2rem;">0</span>
+      </button>
+    </div>
+
+    <div class="remote-sub-row">
+      <button class="remote-sub-btn" style="background:#2563eb;" onclick="sendRemoteCmd('startPause')">▶ 시작 / ⏸ 일시정지</button>
+      <button class="remote-sub-btn" style="background:#15803d;" onclick="sendRemoteCmd('nextMatch')">✅ 다음 경기 이동</button>
+    </div>
+  </div>
+
+  <script>
+    // ================= 기본 로컬 룰 정의 =================
+    function getDefaultLocalRules() {
+      return [
+        {
+          id: 'lr_1',
+          code: '1.',
+          text: '드론 골대는 전면에서 후면으로 통과하는 진행만이 정당하고 역방향인 경우 공격과 수비 상황 모두 반칙이 선언된다.',
+          options: [],
+          selectedOption: ''
+        },
+        {
+          id: 'lr_1a',
+          code: '1-가.',
+          text: '수비 드론은 자기 골대를 정방향에서 통과하여도 자책골이나 반칙이 아니나 역방향으로 진입하면 공격팀의 공격을 방해하는 반칙이 된다.',
+          options: ['자책골로 선언', '패널티킥 부여'],
+          selectedOption: '패널티킥 부여'
+        },
+        {
+          id: 'lr_1b',
+          code: '1-나.',
+          text: '공격팀의 어떤 드론도 상대골대를 역방향으로 통과하는 경우 득점에는 영향을 주지 않고 오프사이드가 선언된다. 공격팀 전원이 자기진영으로 복귀하여야 온사이드가 선언된다. 단 오프사이드 상태에서 골대를 다시 통과하는 행위는 경기 방해에 해당하므로 득점이 인정되지 않고 반칙이 된다.',
+          options: ['자기 진영으로 돌아가서 온사이드에서 시작', '패널티킥 부여', '감점 선언'],
+          selectedOption: '자기 진영으로 돌아가서 온사이드에서 시작'
+        }
+      ];
+    }
+
+    // ================= 전역 상태 및 설정 =================
+    const STORAGE_PREFIX = 'dronesoccer_v4_';
+
+    let state = {
+      tournamentName: '2026 드론축구 리그',
+      ruleMode: 'half',
+      totalSets: 1,
+      matchDurationSec: 180,
+      teams: ['A팀', 'B팀', 'C팀', 'D팀', 'E팀', 'F팀'],
+      matches: [],
+      currentMatchIdx: 0,
+      currentSet: 1,
+      phase: 'idle',
+      leftStatus: 'onside',
+      rightStatus: 'onside',
+      timeLeft: 90,
+      prepLeft: 10,
+      localRules: getDefaultLocalRules()
+    };
+
+    let editingRuleId = null;
+    let mainTimer = null;
+    let isRunning = false;
+    let leftBlinkTimer = null;
+    let rightBlinkTimer = null;
+    let offsideLoopTimer = null;
+    let offsideCycleStep = 0;
+
+    let tempSettings = { ruleMode: 'half', totalSets: 1, matchDurationSec: 180 };
+
+    let peer = null;
+    let remoteConn = null;
+    let roomCode = '';
+
+    // ================= Web Audio API 시그널 & 음성 합성 =================
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+    function ensureAudio() {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    }
+
+    function playTone(freq, duration, type = 'sine', volume = 0.35, delay = 0) {
+      ensureAudio();
+      const startTime = audioCtx.currentTime + delay;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, startTime);
+      gain.gain.setValueAtTime(volume, startTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(startTime);
+      osc.stop(startTime + duration);
+    }
+
+    function speakKorean(text, rate = 1.15, interrupt = true) {
+      if (!('speechSynthesis' in window)) return;
+      if (interrupt) window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'ko-KR';
+      utter.rate = rate;
+      utter.pitch = 1.0;
+      window.speechSynthesis.speak(utter);
+    }
+
+    function stopSpeech() {
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    }
+
+    function playPrepSignal(voiceText) {
+      playTone(660, 0.24, 'sine', 0.42, 0);
+      if (voiceText) speakKorean(voiceText, 1.15, true);
+    }
+
+    function playStartWhistle() {
+      stopSpeech();
+      playTone(1046.5, 0.32, 'square', 0.45, 0);
+    }
+
+    function playSwitchWarning() {
+      playTone(330, 0.22, 'triangle', 0.45, 0);
+      speakKorean('공수 교대 오초 전', 1.15, true);
+    }
+
+    function playMatchEndWhistle() {
+      stopSpeech();
+      playTone(987.77, 0.16, 'square', 0.45, 0.0);
+      playTone(987.77, 0.16, 'square', 0.45, 0.26);
+      playTone(987.77, 0.85, 'square', 0.45, 0.54);
+    }
+
+    function playGoalLowShortBeep() {
+      playTone(293.66, 0.18, 'triangle', 0.5, 0);
+    }
+
+    function playContractingGurgle() {
+      ensureAudio();
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const lfo = audioCtx.createOscillator();
+      const lfoGain = audioCtx.createGain();
+      const mainGain = audioCtx.createGain();
+
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(190, now);
+      osc.frequency.exponentialRampToValueAtTime(920, now + 0.34);
+
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(34, now);
+      lfoGain.gain.setValueAtTime(65, now);
+      lfoGain.gain.exponentialRampToValueAtTime(15, now + 0.34);
+
+      mainGain.gain.setValueAtTime(0.01, now);
+      mainGain.gain.linearRampToValueAtTime(0.45, now + 0.04);
+      mainGain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+      lfo.connect(lfoGain);
+      lfoGain.connect(osc.frequency);
+      osc.connect(mainGain);
+      mainGain.connect(audioCtx.destination);
+
+      osc.start(now);
+      lfo.start(now);
+      osc.stop(now + 0.37);
+      lfo.stop(now + 0.37);
+    }
+
+    function anyTeamOffside() {
+      if (state.ruleMode === 'half') {
+        const activeSide = state.phase === 'second' ? 'rightStatus' : 'leftStatus';
+        return state[activeSide] === 'offside';
+      }
+      return state.leftStatus === 'offside' || state.rightStatus === 'offside';
+    }
+
+    function refreshOffsideAlarmState() {
+      if (anyTeamOffside() && isRunning) {
+        if (!offsideLoopTimer) startOffsideAlarm();
+      } else {
+        stopOffsideAlarm();
+      }
+    }
+
+    function startOffsideAlarm() {
+      stopOffsideAlarm();
+      offsideCycleStep = 0;
+
+      const runCycle = () => {
+        if (!anyTeamOffside() || !isRunning) return;
+        playTone(880, 0.10, 'square', 0.28, 0.00);
+        playTone(880, 0.10, 'square', 0.28, 0.24);
+        playTone(880, 0.10, 'square', 0.28, 0.48);
+        playTone(880, 0.10, 'square', 0.28, 0.72);
+
+        if (offsideCycleStep % 2 === 0 && (!window.speechSynthesis || !window.speechSynthesis.speaking)) {
+          setTimeout(() => {
+            if (anyTeamOffside() && isRunning) {
+              speakKorean('공격팀 전원이 자기진영으로 복귀 전 까지 득점 인정되지 않습니다', 1.22, false);
+            }
+          }, 900);
+        }
+        offsideCycleStep += 1;
+      };
+
+      runCycle();
+      offsideLoopTimer = setInterval(runCycle, 2600);
+    }
+
+    function stopOffsideAlarm() {
+      if (offsideLoopTimer) {
+        clearInterval(offsideLoopTimer);
+        offsideLoopTimer = null;
+      }
+      stopSpeech();
+    }
+
+    function clearBlinkTimers() {
+      if (leftBlinkTimer) { clearTimeout(leftBlinkTimer); leftBlinkTimer = null; }
+      if (rightBlinkTimer) { clearTimeout(rightBlinkTimer); rightBlinkTimer = null; }
+    }
+
+    function formatMMSS(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      const m = String(Math.floor(s / 60)).padStart(2, '0');
+      const r = String(s % 60).padStart(2, '0');
+      return `${m}:${r}`;
+    }
+
+    function getInitialTimerSec() {
+      return state.ruleMode === 'half' ? Math.floor(state.matchDurationSec / 2) : state.matchDurationSec;
+    }
+
+    // ================= 초기화 =================
+    window.addEventListener('DOMContentLoaded', () => {
+      const urlParams = new URLSearchParams(window.location.search);
+      const targetRoom = urlParams.get('remote');
+
+      if (targetRoom) {
+        document.body.classList.add('remote-mode');
+        initRemoteClient(targetRoom);
+        return;
+      }
+
+      const lastTourn = localStorage.getItem('dronesoccer_last_tourn_v4') || '2026 드론축구 리그';
+      document.getElementById('tournamentNameInput').value = lastTourn;
+      loadTournamentFromLocal(lastTourn);
+
+      document.getElementById('tournamentNameInput').addEventListener('change', (e) => {
+        const newName = e.target.value.trim() || '기본 드론축구 대회';
+        e.target.value = newName;
+        loadTournamentFromLocal(newName);
+      });
+
+      initPeerHost();
+    });
+
+    function saveToBrowserTemp() {
+      localStorage.setItem(STORAGE_PREFIX + state.tournamentName, JSON.stringify(state));
+      localStorage.setItem('dronesoccer_last_tourn_v4', state.tournamentName);
+      broadcastStateToRemote();
+    }
+
+    function loadTournamentFromLocal(tournName) {
+      stopAllTimersAndAlarms();
+      const saved = localStorage.getItem(STORAGE_PREFIX + tournName);
+      if (saved) {
+        state = JSON.parse(saved);
+        state.tournamentName = tournName;
+        if (!state.ruleMode) state.ruleMode = 'half';
+        if (!state.totalSets) state.totalSets = 1;
+        if (!state.matchDurationSec) state.matchDurationSec = 180;
+        if (!state.localRules || !Array.isArray(state.localRules)) state.localRules = getDefaultLocalRules();
+        if (state.leftStatus === 'blinking') state.leftStatus = 'offside';
+        if (state.rightStatus === 'blinking') state.rightStatus = 'offside';
+      } else {
+        state.tournamentName = tournName;
+        state.ruleMode = 'half';
+        state.totalSets = 1;
+        state.matchDurationSec = 180;
+        state.teams = ['A팀', 'B팀', 'C팀', 'D팀', 'E팀', 'F팀'];
+        state.localRules = getDefaultLocalRules();
+        buildScheduleFromTeams(state.teams);
+      }
+      document.getElementById('teamCountSelect').value = state.teams.length;
+      renderTeamInputs();
+      renderAll();
+      saveToBrowserTemp();
+    }
+
+    function stopAllTimersAndAlarms() {
+      isRunning = false;
+      clearInterval(mainTimer);
+      mainTimer = null;
+      clearBlinkTimers();
+      stopOffsideAlarm();
+    }
+
+    // ================= 📖 설명서 & 로컬 룰 모달 제어 =================
+    function openManualModal() {
+      renderLocalRules();
+      document.getElementById('manualModal').classList.add('open');
+    }
+
+    function closeManualModal() {
+      editingRuleId = null;
+      document.getElementById('addLocalRuleBox').style.display = 'none';
+      document.getElementById('manualModal').classList.remove('open');
+    }
+
+    function switchManualTab(tab) {
+      document.getElementById('mTabHalf').classList.toggle('active', tab === 'half');
+      document.getElementById('mTabLocal').classList.toggle('active', tab === 'local');
+      document.getElementById('mTabUsage').classList.toggle('active', tab === 'usage');
+
+      document.getElementById('mSecHalf').classList.toggle('active', tab === 'half');
+      document.getElementById('mSecLocal').classList.toggle('active', tab === 'local');
+      document.getElementById('mSecUsage').classList.toggle('active', tab === 'usage');
+
+      if (tab === 'local') renderLocalRules();
+    }
+
+    function renderLocalRules() {
+      const container = document.getElementById('localRulesListContainer');
+      if (!container) return;
+      container.innerHTML = '';
+
+      if (!state.localRules || state.localRules.length === 0) {
+        container.innerHTML = '<div style="text-align:center; color:#94a3b8; padding:24px;">등록된 로컬 룰이 없습니다. 상단 [➕ 로컬 룰 추가] 버튼을 눌러 추가하세요.</div>';
+        return;
+      }
+
+      state.localRules.forEach((rule) => {
+        const card = document.createElement('div');
+        card.className = 'local-rule-card';
+
+        if (editingRuleId === rule.id) {
+          // 수정 모드
+          card.innerHTML = `
+            <div style="font-size:0.82rem; color:#38bdf8; font-weight:800; margin-bottom:6px;">로컬 룰 수정</div>
+            <input type="text" id="editCode_${rule.id}" value="${escapeHtml(rule.code)}" style="width:100%; background:#1e293b; border:1px solid #475569; color:#fff; padding:5px 8px; border-radius:6px; margin-bottom:6px; font-size:0.85rem;" />
+            <textarea id="editText_${rule.id}" class="local-rule-edit-area">${escapeHtml(rule.text)}</textarea>
+            <input type="text" id="editOpts_${rule.id}" value="${escapeHtml((rule.options || []).join(', '))}" placeholder="선택 제재 항목 (쉼표로 구분)" style="width:100%; background:#1e293b; border:1px solid #475569; color:#fff; padding:5px 8px; border-radius:6px; margin-bottom:8px; font-size:0.82rem;" />
+            <div style="display:flex; justify-content:flex-end; gap:6px;">
+              <button type="button" class="mini-icon-btn" onclick="cancelEditLocalRule()">취소</button>
+              <button type="button" class="mini-icon-btn" style="background:#2563eb; border-color:#3b82f6; color:#fff;" onclick="saveEditLocalRule('${rule.id}')">저장</button>
+            </div>
+          `;
+        } else {
+          // 일반 보기 모드
+          let optionsHtml = '';
+          if (rule.options && rule.options.length > 0) {
+            const chips = rule.options.map(opt => {
+              const isSel = rule.selectedOption === opt;
+              return `<button type="button" class="sanction-chip ${isSel ? 'selected' : ''}" onclick="selectLocalRuleOption('${rule.id}', '${escapeHtml(opt)}')">${isSel ? '✔ ' : ''}${escapeHtml(opt)}</button>`;
+            }).join('');
+            optionsHtml = `
+              <div class="sanction-selector-box">
+                <span class="sanction-selector-label">⚖️ 대회 적용 판정:</span>
+                ${chips}
+              </div>
+            `;
+          }
+
+          card.innerHTML = `
+            <div class="local-rule-header">
+              <span class="local-rule-code">${escapeHtml(rule.code)}</span>
+              <div class="local-rule-actions">
+                <button type="button" class="mini-icon-btn" onclick="startEditLocalRule('${rule.id}')">✏️ 수정</button>
+                <button type="button" class="mini-icon-btn del" onclick="deleteLocalRule('${rule.id}')">🗑️ 삭제</button>
+              </div>
+            </div>
+            <div class="local-rule-text">${escapeHtml(rule.text)}</div>
+            ${optionsHtml}
+          `;
+        }
+        container.appendChild(card);
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function selectLocalRuleOption(ruleId, optionText) {
+      const rule = state.localRules.find(r => r.id === ruleId);
+      if (rule) {
+        rule.selectedOption = optionText;
+        saveToBrowserTemp();
+        renderLocalRules();
+      }
+    }
+
+    function startEditLocalRule(ruleId) {
+      editingRuleId = ruleId;
+      renderLocalRules();
+    }
+
+    function cancelEditLocalRule() {
+      editingRuleId = null;
+      renderLocalRules();
+    }
+
+    function saveEditLocalRule(ruleId) {
+      const rule = state.localRules.find(r => r.id === ruleId);
+      if (!rule) return;
+      const newCode = document.getElementById(`editCode_${ruleId}`).value.trim() || rule.code;
+      const newText = document.getElementById(`editText_${ruleId}`).value.trim();
+      const rawOpts = document.getElementById(`editOpts_${ruleId}`).value.trim();
+      if (!newText) {
+        alert('로컬 룰 내용을 입력해 주세요.');
+        return;
+      }
+      const parsedOpts = rawOpts ? rawOpts.split(',').map(s => s.trim()).filter(Boolean) : [];
+      rule.code = newCode;
+      rule.text = newText;
+      rule.options = parsedOpts;
+      if (parsedOpts.length > 0 && !parsedOpts.includes(rule.selectedOption)) {
+        rule.selectedOption = parsedOpts[0];
+      } else if (parsedOpts.length === 0) {
+        rule.selectedOption = '';
+      }
+      editingRuleId = null;
+      saveToBrowserTemp();
+      renderLocalRules();
+    }
+
+    function deleteLocalRule(ruleId) {
+      if (!confirm('이 로컬 룰 항목을 삭제할까요?')) return;
+      state.localRules = state.localRules.filter(r => r.id !== ruleId);
+      saveToBrowserTemp();
+      renderLocalRules();
+    }
+
+    function openAddLocalRuleForm() {
+      document.getElementById('newRuleCodeInput').value = `${state.localRules.length + 1}.`;
+      document.getElementById('newRuleDescInput').value = '';
+      document.getElementById('newRuleOptionsInput').value = '';
+      document.getElementById('addLocalRuleBox').style.display = 'block';
+    }
+
+    function cancelAddLocalRule() {
+      document.getElementById('addLocalRuleBox').style.display = 'none';
+    }
+
+    function saveNewLocalRule() {
+      const code = document.getElementById('newRuleCodeInput').value.trim() || `${state.localRules.length + 1}.`;
+      const text = document.getElementById('newRuleDescInput').value.trim();
+      const rawOpts = document.getElementById('newRuleOptionsInput').value.trim();
+      if (!text) {
+        alert('새 로컬 룰 내용을 입력해 주세요.');
+        return;
+      }
+      const parsedOpts = rawOpts ? rawOpts.split(',').map(s => s.trim()).filter(Boolean) : [];
+      state.localRules.push({
+        id: 'lr_' + Date.now(),
+        code,
+        text,
+        options: parsedOpts,
+        selectedOption: parsedOpts[0] || ''
+      });
+      document.getElementById('addLocalRuleBox').style.display = 'none';
+      saveToBrowserTemp();
+      renderLocalRules();
+    }
+
+    function resetLocalRulesDefault() {
+      if (!confirm('로컬 룰을 초기 기본 규정으로 복원할까요?')) return;
+      state.localRules = getDefaultLocalRules();
+      editingRuleId = null;
+      saveToBrowserTemp();
+      renderLocalRules();
+    }
+
+    // ================= ⚙️ 설정 팝업 제어 =================
+    function openSettingsModal() {
+      tempSettings = {
+        ruleMode: state.ruleMode,
+        totalSets: state.totalSets,
+        matchDurationSec: state.matchDurationSec
+      };
+      updateSettingsModalUI();
+      document.getElementById('settingsModal').classList.add('open');
+    }
+
+    function closeSettingsModal() {
+      document.getElementById('settingsModal').classList.remove('open');
+    }
+
+    function selectSettingRule(mode) {
+      tempSettings.ruleMode = mode;
+      updateSettingsModalUI();
+    }
+
+    function selectSettingSets(sets) {
+      tempSettings.totalSets = sets;
+      updateSettingsModalUI();
+    }
+
+    function onSettingsTimeSlide(val) {
+      tempSettings.matchDurationSec = parseInt(val, 10);
+      updateSettingsModalUI();
+    }
+
+    function setSettingsTimePreset(sec) {
+      tempSettings.matchDurationSec = sec;
+      document.getElementById('settingsTimeSlider').value = sec;
+      updateSettingsModalUI();
+    }
+
+    function updateSettingsModalUI() {
+      document.getElementById('optRuleHalf').classList.toggle('selected', tempSettings.ruleMode === 'half');
+      document.getElementById('optRuleOfficial').classList.toggle('selected', tempSettings.ruleMode === 'official');
+      document.getElementById('optSet1').classList.toggle('selected', tempSettings.totalSets === 1);
+      document.getElementById('optSet3').classList.toggle('selected', tempSettings.totalSets === 3);
+
+      document.getElementById('settingsTimeSlider').value = tempSettings.matchDurationSec;
+      document.getElementById('settingsTimePreview').textContent = formatMMSS(tempSettings.matchDurationSec);
+
+      const halfSec = Math.floor(tempSettings.matchDurationSec / 2);
+      document.getElementById('timeModeDesc').textContent =
+        tempSettings.ruleMode === 'half'
+          ? `하프필드: 전반 ${formatMMSS(halfSec)} + 후반 ${formatMMSS(halfSec)}`
+          : `공식경기: 세트당 ${formatMMSS(tempSettings.matchDurationSec)} 동시 진행`;
+    }
+
+    function applySettings() {
+      state.ruleMode = tempSettings.ruleMode;
+      state.totalSets = tempSettings.totalSets;
+      state.matchDurationSec = tempSettings.matchDurationSec;
+
+      if (state.phase === 'idle') {
+        state.timeLeft = getInitialTimerSec();
+      }
+      closeSettingsModal();
+      renderAll();
+      saveToBrowserTemp();
+    }
+
+    // ================= 무작위 대진표 생성 =================
+    function renderTeamInputs() {
+      const count = parseInt(document.getElementById('teamCountSelect').value, 10);
+      const container = document.getElementById('teamInputsContainer');
+      const defaultNames = ['A팀', 'B팀', 'C팀', 'D팀', 'E팀', 'F팀', 'G팀', 'H팀'];
+      container.innerHTML = '';
+      for (let i = 0; i < count; i++) {
+        const val = state.teams[i] || defaultNames[i] || `${i + 1}팀`;
+        const row = document.createElement('div');
+        row.className = 'team-input-row';
+        row.innerHTML = `<span>${i + 1}</span><input type="text" class="team-name-field" value="${val}" />`;
+        container.appendChild(row);
+      }
+    }
+
+    function generateRandomSchedule() {
+      if (state.matches.some(m => m.done) && !confirm('진행된 경기 기록이 초기화되고 새 무작위 대진표가 생성됩니다. 계속할까요?')) {
+        return;
+      }
+      const inputs = document.querySelectorAll('.team-name-field');
+      const teams = Array.from(inputs).map((inp, idx) => inp.value.trim() || `${idx + 1}팀`);
+      const shuffled = [...teams];
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      }
+      state.teams = teams;
+      buildScheduleFromTeams(shuffled);
+      renderAll();
+      saveToBrowserTemp();
+    }
+
+    function buildScheduleFromTeams(teamList) {
+      stopAllTimersAndAlarms();
+      const list = [...teamList];
+      if (list.length % 2 === 1) list.push('BYE');
+      const n = list.length;
+      const rounds = n - 1;
+      const half = n / 2;
+      const matches = [];
+      let matchNo = 1;
+
+      const rot = [...list];
+      for (let r = 0; r < rounds; r++) {
+        for (let i = 0; i < half; i++) {
+          const t1 = rot[i];
+          const t2 = rot[n - 1 - i];
+          if (t1 !== 'BYE' && t2 !== 'BYE') {
+            const swap = (r + i) % 2 === 1;
+            matches.push({
+              no: matchNo++,
+              round: `${r + 1}R`,
+              firstTeam: swap ? t2 : t1,
+              secondTeam: swap ? t1 : t2,
+              firstScore: 0,
+              secondScore: 0,
+              firstSets: 0,
+              secondSets: 0,
+              done: false
+            });
+          }
+        }
+        const last = rot.pop();
+        rot.splice(1, 0, last);
+      }
+
+      state.matches = matches;
+      state.currentMatchIdx = 0;
+      state.currentSet = 1;
+      state.phase = 'idle';
+      state.leftStatus = 'onside';
+      state.rightStatus = 'onside';
+      state.timeLeft = getInitialTimerSec();
+      state.prepLeft = 10;
+    }
+
+    function getCurrentMatch() {
+      return state.matches[state.currentMatchIdx] || {
+        no: 1, round: '1R', firstTeam: 'A팀', secondTeam: 'B팀',
+        firstScore: 0, secondScore: 0, firstSets: 0, secondSets: 0, done: false
+      };
+    }
+
+    // ================= 시작 / 일시정지 버튼 및 경기 시퀀스 =================
+    function handleStartPauseClick() {
+      ensureAudio();
+      if (isRunning) {
+        isRunning = false;
+        clearInterval(mainTimer);
+        stopOffsideAlarm();
+        renderAll();
+        broadcastStateToRemote();
+        return;
+      }
+
+      if (state.phase === 'finished') {
+        if (!confirm('이미 종료된 경기입니다. 처음부터 다시 시작할까요?')) return;
+        resetCurrentMatch();
+      } else if (state.phase === 'set_end') {
+        startNextSet();
+        return;
+      }
+
+      isRunning = true;
+
+      if (state.phase === 'idle') {
+        state.phase = 'prep';
+        state.prepLeft = 10;
+        playPrepSignal('십초 전');
+      } else {
+        refreshOffsideAlarmState();
+      }
+
+      mainTimer = setInterval(tickOneSecond, 1000);
+      renderAll();
+      broadcastStateToRemote();
+    }
+
+    function tickOneSecond() {
+      if (!isRunning) return;
+
+      if (state.phase === 'prep') {
+        state.prepLeft -= 1;
+        if (state.prepLeft === 5) {
+          playPrepSignal('오초 전');
+        } else if (state.prepLeft <= 0) {
+          state.leftStatus = 'onside';
+          state.rightStatus = 'onside';
+          state.timeLeft = getInitialTimerSec();
+          state.phase = state.ruleMode === 'half' ? 'first' : 'playing';
+          playStartWhistle();
+        }
+        renderAll();
+        broadcastStateToRemote();
+        return;
+      }
+
+      if (state.phase === 'first' || state.phase === 'second' || state.phase === 'playing') {
+        state.timeLeft -= 1;
+
+        if (state.ruleMode === 'half' && state.phase === 'first' && state.timeLeft === 5) {
+          playSwitchWarning();
+        }
+
+        if (state.timeLeft <= 0) {
+          if (state.ruleMode === 'half' && state.phase === 'first') {
+            clearBlinkTimers();
+            stopOffsideAlarm();
+            state.phase = 'second';
+            state.leftStatus = 'onside';
+            state.rightStatus = 'onside';
+            state.timeLeft = getInitialTimerSec();
+            playStartWhistle();
+            saveToBrowserTemp();
+            renderAll();
+            return;
+          }
+
+          handleSetOrMatchFinished();
+          return;
+        }
+
+        renderAll();
+        broadcastStateToRemote();
+      }
+    }
+
+    function handleSetOrMatchFinished() {
+      stopAllTimersAndAlarms();
+      state.leftStatus = 'onside';
+      state.rightStatus = 'onside';
+      state.timeLeft = 0;
+
+      const m = getCurrentMatch();
+      if (m.firstSets === undefined) { m.firstSets = 0; m.secondSets = 0; }
+
+      if (m.firstScore > m.secondScore) m.firstSets += 1;
+      else if (m.firstScore < m.secondScore) m.secondSets += 1;
+
+      playMatchEndWhistle();
+
+      const isMatchOver =
+        state.totalSets === 1 ||
+        m.firstSets >= 2 ||
+        m.secondSets >= 2 ||
+        state.currentSet >= state.totalSets;
+
+      if (!isMatchOver) {
+        state.phase = 'set_end';
+        saveToBrowserTemp();
+        renderAll();
+        openResultModal(false, true);
+      } else {
+        state.phase = 'finished';
+        m.done = true;
+        saveToBrowserTemp();
+        renderAll();
+        openResultModal(true, false);
+      }
+    }
+
+    function startNextSet() {
+      closeResultModalOnly();
+      stopAllTimersAndAlarms();
+      const m = getCurrentMatch();
+      m.firstScore = 0;
+      m.secondScore = 0;
+      state.currentSet += 1;
+      state.phase = 'idle';
+      state.leftStatus = 'onside';
+      state.rightStatus = 'onside';
+      state.timeLeft = getInitialTimerSec();
+      state.prepLeft = 10;
+      renderAll();
+      saveToBrowserTemp();
+    }
+
+    // ================= 판정 클릭 핸들러 =================
+    function handleSingleArenaClick() {
+      ensureAudio();
+      if (state.phase === 'idle') { handleStartPauseClick(); return; }
+      if (state.phase !== 'first' && state.phase !== 'second') return;
+
+      const side = state.phase === 'first' ? 'first' : 'second';
+      processTeamPanelClick(side);
+    }
+
+    function handleDualArenaClick(side) {
+      ensureAudio();
+      if (state.phase === 'idle') { handleStartPauseClick(); return; }
+      if (state.phase !== 'playing') return;
+
+      processTeamPanelClick(side);
+    }
+
+    function processTeamPanelClick(side) {
+      const m = getCurrentMatch();
+      const statusKey = side === 'first' ? 'leftStatus' : 'rightStatus';
+      const scoreKey = side === 'first' ? 'firstScore' : 'secondScore';
+
+      if (state[statusKey] === 'onside') {
+        m[scoreKey] += 1;
+        playGoalLowShortBeep();
+        state[statusKey] = 'blinking';
+        renderAll();
+        saveToBrowserTemp();
+
+        if (side === 'first') {
+          if (leftBlinkTimer) clearTimeout(leftBlinkTimer);
+          leftBlinkTimer = setTimeout(() => {
+            if (state.leftStatus === 'blinking') {
+              state.leftStatus = 'offside';
+              renderAll();
+              saveToBrowserTemp();
+              refreshOffsideAlarmState();
+            }
+          }, 2000);
+        } else {
+          if (rightBlinkTimer) clearTimeout(rightBlinkTimer);
+          rightBlinkTimer = setTimeout(() => {
+            if (state.rightStatus === 'blinking') {
+              state.rightStatus = 'offside';
+              renderAll();
+              saveToBrowserTemp();
+              refreshOffsideAlarmState();
+            }
+          }, 2000);
+        }
+        return;
+      }
+
+      if (state[statusKey] === 'blinking' || state[statusKey] === 'offside') {
+        if (side === 'first' && leftBlinkTimer) { clearTimeout(leftBlinkTimer); leftBlinkTimer = null; }
+        if (side === 'second' && rightBlinkTimer) { clearTimeout(rightBlinkTimer); rightBlinkTimer = null; }
+
+        state[statusKey] = 'onside';
+        refreshOffsideAlarmState();
+        playContractingGurgle();
+        renderAll();
+        saveToBrowserTemp();
+      }
+    }
+
+    function adjustScore(target, delta) {
+      const m = getCurrentMatch();
+      if (target === 'active') {
+        if (state.phase === 'second') m.secondScore = Math.max(0, m.secondScore + delta);
+        else m.firstScore = Math.max(0, m.firstScore + delta);
+      } else if (target === 'first') {
+        m.firstScore = Math.max(0, m.firstScore + delta);
+      } else if (target === 'second') {
+        m.secondScore = Math.max(0, m.secondScore + delta);
+      }
+      renderAll();
+      saveToBrowserTemp();
+    }
+
+    function resetCurrentMatch() {
+      stopAllTimersAndAlarms();
+      const m = getCurrentMatch();
+      m.firstScore = 0;
+      m.secondScore = 0;
+      m.firstSets = 0;
+      m.secondSets = 0;
+      m.done = false;
+      state.currentSet = 1;
+      state.phase = 'idle';
+      state.leftStatus = 'onside';
+      state.rightStatus = 'onside';
+      state.timeLeft = getInitialTimerSec();
+      state.prepLeft = 10;
+      renderAll();
+      saveToBrowserTemp();
+    }
+
+    function selectMatch(idx) {
+      stopAllTimersAndAlarms();
+      state.currentMatchIdx = idx;
+      const m = getCurrentMatch();
+      state.currentSet = 1;
+      state.phase = m.done ? 'finished' : 'idle';
+      state.leftStatus = 'onside';
+      state.rightStatus = 'onside';
+      state.timeLeft = m.done ? 0 : getInitialTimerSec();
+      state.prepLeft = 10;
+      switchTab('scoreboard');
+      renderAll();
+      saveToBrowserTemp();
+    }
+
+    // ================= 결과 팝업 모달 =================
+    function openResultModal(isMatchFinished, isSetFinished) {
+      const m = getCurrentMatch();
+      const titleEl = document.getElementById('resModalMatchTitle');
+      const headingEl = document.getElementById('resModalMainHeading');
+      const setSummaryEl = document.getElementById('resSetSummaryText');
+
+      if (isSetFinished) {
+        titleEl.textContent = `제 ${m.no} 경기 · ${state.currentSet}세트 종료`;
+        headingEl.textContent = `${state.currentSet}세트 결과`;
+      } else if (isMatchFinished) {
+        titleEl.textContent = `제 ${m.no} 경기 (${m.round}) 최종 종료`;
+        headingEl.textContent = '최종 경기 결과';
+      } else {
+        titleEl.textContent = `제 ${m.no} 경기 (${m.round}) 중간 현황`;
+        headingEl.textContent = '현재 스코어';
+      }
+
+      if (state.totalSets === 3) {
+        setSummaryEl.style.display = 'block';
+        setSummaryEl.textContent = `세트 스코어  ${m.firstSets || 0} : ${m.secondSets || 0}`;
+      } else {
+        setSummaryEl.style.display = 'none';
+      }
+
+      document.getElementById('resFirstRole').textContent = state.ruleMode === 'half' ? '선공 (전반)' : 'BLUE 진영';
+      document.getElementById('resSecondRole').textContent = state.ruleMode === 'half' ? '후공 (후반)' : 'RED 진영';
+      document.getElementById('resFirstName').textContent = m.firstTeam;
+      document.getElementById('resFirstScore').textContent = m.firstScore;
+      document.getElementById('resSecondName').textContent = m.secondTeam;
+      document.getElementById('resSecondScore').textContent = m.secondScore;
+
+      let winMsg = '🤝 무승부';
+      if (isMatchFinished && state.totalSets === 3) {
+        if ((m.firstSets || 0) > (m.secondSets || 0)) winMsg = `🏆 ${m.firstTeam} 세트 승 (${m.firstSets}:${m.secondSets})!`;
+        else if ((m.firstSets || 0) < (m.secondSets || 0)) winMsg = `🏆 ${m.secondTeam} 세트 승 (${m.firstSets}:${m.secondSets})!`;
+      } else {
+        if (m.firstScore > m.secondScore) winMsg = `🏆 ${m.firstTeam} 우세!`;
+        else if (m.firstScore < m.secondScore) winMsg = `🏆 ${m.secondTeam} 우세!`;
+      }
+      document.getElementById('resWinnerText').textContent = winMsg;
+
+      document.getElementById('btnNextSetModal').style.display = isSetFinished ? 'inline-flex' : 'none';
+      document.getElementById('btnNextMatchModal').style.display = isMatchFinished ? 'inline-flex' : 'none';
+      document.getElementById('resultModal').classList.add('open');
+    }
+
+    function closeResultModalOnly() {
+      document.getElementById('resultModal').classList.remove('open');
+    }
+
+    function confirmAndGoNextMatch() {
+      closeResultModalOnly();
+      const nextIdx = state.matches.findIndex((item, idx) => idx > state.currentMatchIdx && !item.done);
+      if (nextIdx !== -1) {
+        selectMatch(nextIdx);
+      } else {
+        const anyUndone = state.matches.findIndex(item => !item.done);
+        if (anyUndone !== -1) selectMatch(anyUndone);
+        else {
+          switchTab('schedule');
+          alert('모든 경기가 완료되었습니다! 상단 [엑셀 저장] 버튼으로 최종 결과지를 다운로드하세요.');
+        }
+      }
+    }
+
+    // ================= 화면 렌더링 =================
+    function switchTab(tab) {
+      document.getElementById('tabScoreboard').classList.toggle('active', tab === 'scoreboard');
+      document.getElementById('tabSchedule').classList.toggle('active', tab === 'schedule');
+      document.getElementById('viewScoreboard').classList.toggle('active', tab === 'scoreboard');
+      document.getElementById('viewSchedule').classList.toggle('active', tab === 'schedule');
+      if (tab === 'schedule') renderScheduleAndStandings();
+    }
+
+    function renderAll() {
+      const m = getCurrentMatch();
+      document.getElementById('sbMatchLabel').textContent = `제 ${m.no} 경기 (${m.round})`;
+
+      const ruleText = state.ruleMode === 'half' ? '하프필드 룰' : '공식경기규정';
+      const setText = state.totalSets === 3 ? '3세트제' : '단세트';
+      document.getElementById('sbRuleBadge').textContent = `${ruleText} · ${setText}`;
+
+      const setScorePill = document.getElementById('sbSetScoreBadge');
+      if (state.totalSets === 3) {
+        setScorePill.classList.add('visible');
+        setScorePill.textContent = `세트스코어 ${m.firstSets || 0} : ${m.secondSets || 0} (${state.currentSet}세트)`;
+      } else {
+        setScorePill.classList.remove('visible');
+      }
+
+      const startBtn = document.getElementById('btnStartPause');
+      if (isRunning) {
+        startBtn.textContent = '⏸ 일시정지';
+        startBtn.classList.add('running');
+      } else {
+        startBtn.textContent = state.phase === 'idle' ? '▶ 경기 시작' : '▶ 계속 진행';
+        startBtn.classList.remove('running');
+      }
+
+      const timerEl = document.getElementById('sbTimer');
+      timerEl.classList.remove('prep', 'urgent');
+      if (state.phase === 'prep') {
+        timerEl.textContent = 'READY';
+        timerEl.classList.add('prep');
+      } else {
+        timerEl.textContent = formatMMSS(state.timeLeft);
+        if (state.timeLeft <= 5 && state.timeLeft > 0) timerEl.classList.add('urgent');
+      }
+
+      const phaseTitleEl = document.getElementById('sbPhaseTitle');
+      const singleWrap = document.getElementById('singleArenaWrapper');
+      const dualWrap = document.getElementById('dualArenaWrapper');
+
+      if (state.ruleMode === 'half') {
+        singleWrap.classList.remove('hidden');
+        dualWrap.classList.remove('active');
+
+        const arena = document.getElementById('giantArenaBtn');
+        const badge = document.getElementById('arenaStatusBadge');
+        const inningTag = document.getElementById('arenaInningTag');
+        const teamNameEl = document.getElementById('arenaTeamName');
+        const scoreEl = document.getElementById('arenaScore');
+        const guideEl = document.getElementById('arenaGuideText');
+
+        arena.className = 'giant-arena-btn';
+
+        if (state.phase === 'idle') {
+          arena.classList.add('state-idle');
+          phaseTitleEl.textContent = `${m.firstTeam} (선공) vs ${m.secondTeam} (후공)`;
+          badge.textContent = '경기 시작 대기';
+          inningTag.textContent = '선공 팀';
+          teamNameEl.textContent = m.firstTeam;
+          scoreEl.textContent = m.firstScore;
+          guideEl.textContent = '[▶ 경기 시작] 또는 화면을 클릭하면 예비령 후 경기가 시작됩니다';
+        } else if (state.phase === 'prep') {
+          arena.classList.add('state-prep');
+          phaseTitleEl.textContent = '예비령 발령 (출발 대기)';
+          badge.textContent = '예비령 · 출발 대기';
+          inningTag.textContent = '선공 준비';
+          teamNameEl.textContent = m.firstTeam;
+          scoreEl.textContent = m.firstScore;
+          guideEl.textContent = '시작령 비프음이 울릴 때까지 드론볼을 움직이지 마세요';
+        } else if (state.phase === 'finished' || state.phase === 'set_end') {
+          arena.classList.add('state-idle');
+          phaseTitleEl.textContent = state.phase === 'set_end' ? `${state.currentSet}세트 종료` : '경기 종료';
+          badge.textContent = state.phase === 'set_end' ? `${state.currentSet}세트 종료` : '경기 종료';
+          inningTag.textContent = '결과';
+          teamNameEl.textContent = `${m.firstTeam} ${m.firstScore} : ${m.secondScore} ${m.secondTeam}`;
+          scoreEl.textContent = 'END';
+          guideEl.textContent = '팝업 창에서 다음 세트 또는 다음 경기를 진행하세요';
+        } else {
+          const isFirst = state.phase === 'first';
+          const curTeam = isFirst ? m.firstTeam : m.secondTeam;
+          const curScore = isFirst ? m.firstScore : m.secondScore;
+          const curStatus = isFirst ? state.leftStatus : state.rightStatus;
+
+          phaseTitleEl.textContent = isFirst ? '전반전 (선공 공격)' : '후반전 (후공 공격)';
+          inningTag.textContent = isFirst ? '선공 공격' : '후공 공격';
+          teamNameEl.textContent = curTeam;
+          scoreEl.textContent = curScore;
+
+          if (curStatus === 'onside') {
+            arena.classList.add('state-onside');
+            badge.textContent = '온사이드 · 공격 가능';
+            guideEl.textContent = '득점 시 이 화면을 클릭하세요 (+1점 후 오프사이드 전환)';
+          } else if (curStatus === 'blinking') {
+            arena.classList.add('state-blinking');
+            badge.textContent = '득점 인정! (+1점)';
+            guideEl.textContent = '2회 점멸 후 오프사이드 상태로 전환됩니다';
+          } else {
+            arena.classList.add('state-offside');
+            badge.textContent = '오프사이드';
+            guideEl.textContent = '공격팀 전원이 자기진영으로 복귀 전까지 득점 인정되지 않습니다 (복귀 시 클릭)';
+          }
+        }
+      } else {
+        singleWrap.classList.add('hidden');
+        dualWrap.classList.add('active');
+
+        document.getElementById('dualNameLeft').textContent = m.firstTeam;
+        document.getElementById('dualScoreLeft').textContent = m.firstScore;
+        document.getElementById('dualNameRight').textContent = m.secondTeam;
+        document.getElementById('dualScoreRight').textContent = m.secondScore;
+
+        if (state.phase === 'idle') phaseTitleEl.textContent = `${m.firstTeam} vs ${m.secondTeam} · 대기 중`;
+        else if (state.phase === 'prep') phaseTitleEl.textContent = '예비령 발령 · 양팀 출발 대기';
+        else if (state.phase === 'playing') phaseTitleEl.textContent = `${state.currentSet}세트 진행 중 (양측 동시 공수)`;
+        else phaseTitleEl.textContent = state.phase === 'set_end' ? `${state.currentSet}세트 종료` : '경기 종료';
+
+        renderDualSide('Left', state.leftStatus);
+        renderDualSide('Right', state.rightStatus);
+      }
+
+      renderScheduleAndStandings();
+    }
+
+    function renderDualSide(sideCap, status) {
+      const btn = document.getElementById('dualBtn' + sideCap);
+      const badge = document.getElementById('dualBadge' + sideCap);
+      const guide = document.getElementById('dualGuide' + sideCap);
+
+      btn.className = 'dual-arena-btn';
+
+      if (state.phase === 'idle') {
+        btn.classList.add('state-idle');
+        badge.textContent = '대기 중';
+        guide.textContent = '[▶ 경기 시작] 후 득점 판정 가능';
+      } else if (state.phase === 'prep') {
+        btn.classList.add('state-prep');
+        badge.textContent = '예비령 대기';
+        guide.textContent = '시작령 전까지 이륙 금지';
+      } else if (state.phase === 'finished' || state.phase === 'set_end') {
+        btn.classList.add('state-idle');
+        badge.textContent = '종료';
+        guide.textContent = '세트/경기 종료';
+      } else {
+        if (status === 'onside') {
+          btn.classList.add('state-onside');
+          badge.textContent = '온사이드 · 공격 가능';
+          guide.textContent = '득점 시 터치 (+1점 후 오프사이드)';
+        } else if (status === 'blinking') {
+          btn.classList.add('state-blinking');
+          badge.textContent = '득점 인정! (+1점)';
+          guide.textContent = '2회 점멸 후 오프사이드 전환';
+        } else {
+          btn.classList.add('state-offside');
+          badge.textContent = '오프사이드';
+          guide.textContent = '자기진영 복귀 확인 후 터치 시 온사이드';
+        }
+      }
+    }
+
+    // ================= 순위 계산 및 대진표 렌더링 =================
+    function computeStandings() {
+      const stats = {};
+      state.teams.forEach(t => {
+        stats[t] = { team: t, played: 0, win: 0, draw: 0, loss: 0, gf: 0, ga: 0, gd: 0, pts: 0 };
+      });
+
+      state.matches.forEach(m => {
+        if (!m.done) return;
+        if (!stats[m.firstTeam]) stats[m.firstTeam] = { team: m.firstTeam, played: 0, win: 0, draw: 0, loss: 0, gf: 0, ga: 0, gd: 0, pts: 0 };
+        if (!stats[m.secondTeam]) stats[m.secondTeam] = { team: m.secondTeam, played: 0, win: 0, draw: 0, loss: 0, gf: 0, ga: 0, gd: 0, pts: 0 };
+
+        const a = stats[m.firstTeam];
+        const b = stats[m.secondTeam];
+        a.played++; b.played++;
+        a.gf += m.firstScore; a.ga += m.secondScore;
+        b.gf += m.secondScore; b.ga += m.firstScore;
+
+        const firstWon = state.totalSets === 3
+          ? (m.firstSets || 0) > (m.secondSets || 0)
+          : m.firstScore > m.secondScore;
+        const secondWon = state.totalSets === 3
+          ? (m.secondSets || 0) > (m.firstSets || 0)
+          : m.secondScore > m.firstScore;
+
+        if (firstWon) { a.win++; a.pts += 3; b.loss++; }
+        else if (secondWon) { b.win++; b.pts += 3; a.loss++; }
+        else { a.draw++; b.draw++; a.pts += 1; b.pts += 1; }
+      });
+
+      return Object.values(stats)
+        .map(s => ({ ...s, gd: s.gf - s.ga }))
+        .sort((a, b) => b.pts - a.pts || b.gd - a.gd || b.gf - a.gf);
+    }
+
+    function renderScheduleAndStandings() {
+      const tbody = document.getElementById('scheduleTableBody');
+      if (!tbody) return;
+      tbody.innerHTML = '';
+      let doneCount = 0;
+
+      state.matches.forEach((m, idx) => {
+        if (m.done) doneCount++;
+        const tr = document.createElement('tr');
+        tr.className = 'match-row' + (idx === state.currentMatchIdx ? ' active-match' : '');
+        tr.onclick = () => selectMatch(idx);
+
+        let badge = '<span class="badge-status st-wait">대기</span>';
+        if (m.done) badge = '<span class="badge-status st-done">완료</span>';
+        else if (idx === state.currentMatchIdx) badge = '<span class="badge-status st-play">진행중</span>';
+
+        const scoreLabel = state.totalSets === 3
+          ? `${m.firstScore} : ${m.secondScore} <span style="font-size:0.75rem; color:#a5b4fc;">(${m.firstSets || 0}:${m.secondSets || 0})</span>`
+          : `${m.firstScore} : ${m.secondScore}`;
+
+        tr.innerHTML = `
+          <td>${m.no}경기</td>
+          <td>${m.round}</td>
+          <td style="color:#93c5fd; font-weight:700;">${m.firstTeam}</td>
+          <td style="font-weight:900;">${scoreLabel}</td>
+          <td style="color:#fca5a5; font-weight:700;">${m.secondTeam}</td>
+          <td>${badge}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      document.getElementById('scheduleProgressText').textContent = `${doneCount} / ${state.matches.length} 완료`;
+
+      const stBody = document.getElementById('standingsTableBody');
+      stBody.innerHTML = '';
+      computeStandings().forEach((s, idx) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td style="font-weight:800; color:${idx === 0 ? '#fde047' : '#fff'};">${idx + 1}</td>
+          <td style="font-weight:800;">${s.team}</td>
+          <td>${s.played}</td>
+          <td>${s.win}</td>
+          <td>${s.draw}</td>
+          <td>${s.loss}</td>
+          <td>${s.gd > 0 ? '+' + s.gd : s.gd}</td>
+          <td style="font-weight:900; color:#38bdf8;">${s.pts}</td>
+        `;
+        stBody.appendChild(tr);
+      });
+    }
+
+    // ================= 키보드 단축키 =================
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (state.ruleMode === 'half') handleSingleArenaClick();
+        else handleDualArenaClick('first');
+      } else if (e.code === 'Enter') {
+        if (state.ruleMode === 'official') { e.preventDefault(); handleDualArenaClick('second'); }
+      } else if (e.key.toLowerCase() === 't') {
+        handleStartPauseClick();
+      }
+    });
+
+    // ================= 엑셀 (.xlsx) 저장 & 불러오기 =================
+    function exportToExcel() {
+      const wb = XLSX.utils.book_new();
+      const nowStr = new Date().toLocaleString('ko-KR');
+      const modeDesc = `${state.ruleMode === 'half' ? '하프필드 룰' : '공식경기규정'} · ${state.totalSets === 3 ? '3세트제' : '단세트'} · ${formatMMSS(state.matchDurationSec)}`;
+
+      const standings = computeStandings();
+      const summaryRows = [
+        ['대회명', state.tournamentName, '', '출력일시', nowStr],
+        ['경기방식', modeDesc, '', '진행현황', `${state.matches.filter(m => m.done).length} / ${state.matches.length} 경기 완료`],
+        [],
+        ['[최종 순위표]'],
+        ['순위', '팀명', '경기수', '승', '무', '패', '득점', '실점', '득실차', '승점']
+      ];
+      standings.forEach((s, idx) => {
+        summaryRows.push([idx + 1, s.team, s.played, s.win, s.draw, s.loss, s.gf, s.ga, s.gd, s.pts]);
+      });
+
+      summaryRows.push([]);
+      summaryRows.push(['[전체 경기 대진 및 득점 결과]']);
+      summaryRows.push(['경기번호', '라운드', '팀A(선공/BLUE)', '팀A득점', '팀B득점', '팀B(후공/RED)', '세트스코어', '승리팀', '상태']);
+
+      state.matches.forEach(m => {
+        let winner = '-';
+        if (m.done) {
+          if (state.totalSets === 3) {
+            if ((m.firstSets || 0) > (m.secondSets || 0)) winner = m.firstTeam;
+            else if ((m.firstSets || 0) < (m.secondSets || 0)) winner = m.secondTeam;
+            else winner = '무승부';
+          } else {
+            if (m.firstScore > m.secondScore) winner = m.firstTeam;
+            else if (m.firstScore < m.secondScore) winner = m.secondTeam;
+            else winner = '무승부';
+          }
+        }
+        const setCol = state.totalSets === 3 ? `${m.firstSets || 0}:${m.secondSets || 0}` : '-';
+        summaryRows.push([m.no, m.round, m.firstTeam, m.firstScore, m.secondScore, m.secondTeam, setCol, winner, m.done ? '완료' : '대기']);
+      });
+
+      // 로컬 룰 기록 추가
+      if (state.localRules && state.localRules.length > 0) {
+        summaryRows.push([]);
+        summaryRows.push(['[대회 적용 로컬 룰]']);
+        summaryRows.push(['조항', '규정 내용', '적용 판정 선택']);
+        state.localRules.forEach(lr => {
+          summaryRows.push([lr.code, lr.text, lr.selectedOption || '-']);
+        });
+      }
+
+      const wsReport = XLSX.utils.aoa_to_sheet(summaryRows);
+      wsReport['!cols'] = [{ wch: 10 }, { wch: 14 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 16 }, { wch: 12 }, { wch: 14 }, { wch: 10 }];
+      XLSX.utils.book_append_sheet(wb, wsReport, '대회결과지');
+
+      const rawRows = [
+        ['KEY', 'VALUE'],
+        ['tournamentName', state.tournamentName],
+        ['teams', JSON.stringify(state.teams)],
+        ['currentMatchIdx', state.currentMatchIdx],
+        ['ruleMode', state.ruleMode],
+        ['totalSets', state.totalSets],
+        ['matchDurationSec', state.matchDurationSec],
+        ['localRules', JSON.stringify(state.localRules || [])],
+        ['no', 'round', 'firstTeam', 'secondTeam', 'firstScore', 'secondScore', 'firstSets', 'secondSets', 'done']
+      ];
+      state.matches.forEach(m => {
+        rawRows.push([m.no, m.round, m.firstTeam, m.secondTeam, m.firstScore, m.secondScore, m.firstSets || 0, m.secondSets || 0, m.done ? 1 : 0]);
+      });
+      const wsRaw = XLSX.utils.aoa_to_sheet(rawRows);
+      XLSX.utils.book_append_sheet(wb, wsRaw, 'RAW_DATA');
+
+      const safeFileName = state.tournamentName.replace(/[\\/:*?"<>|]/g, '_') + '_대회결과.xlsx';
+      XLSX.writeFile(wb, safeFileName);
+    }
+
+    function triggerExcelLoad() {
+      document.getElementById('excelFileInput').click();
+    }
+
+    function importFromExcel(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const wb = XLSX.read(data, { type: 'array' });
+          if (wb.Sheets['RAW_DATA']) {
+            const rows = XLSX.utils.sheet_to_json(wb.Sheets['RAW_DATA'], { header: 1 });
+            state.tournamentName = rows[1]?.[1] || file.name.replace(/\.xlsx?$/i, '');
+            const teams = JSON.parse(rows[2]?.[1] || '[]');
+            state.currentMatchIdx = Number(rows[3]?.[1] || 0);
+            if (rows[4]?.[0] === 'ruleMode') {
+              state.ruleMode = rows[4]?.[1] || 'half';
+              state.totalSets = Number(rows[5]?.[1] || 1);
+              state.matchDurationSec = Number(rows[6]?.[1] || 180);
+            }
+            const lrRow = rows.find(r => r && r[0] === 'localRules');
+            if (lrRow && lrRow[1]) {
+              state.localRules = JSON.parse(lrRow[1]);
+            }
+            const startRow = rows.findIndex(r => r && r[0] === 'no') + 1;
+            const loadedMatches = [];
+            for (let i = startRow; i < rows.length; i++) {
+              const r = rows[i];
+              if (!r || !r[0]) continue;
+              loadedMatches.push({
+                no: Number(r[0]), round: String(r[1]), firstTeam: String(r[2]), secondTeam: String(r[3]),
+                firstScore: Number(r[4] || 0), secondScore: Number(r[5] || 0),
+                firstSets: Number(r[6] || 0), secondSets: Number(r[7] || 0),
+                done: Number(r[r.length - 1]) === 1
+              });
+            }
+            state.teams = teams.length ? teams : Array.from(new Set(loadedMatches.flatMap(m => [m.firstTeam, m.secondTeam])));
+            state.matches = loadedMatches;
+          } else {
+            throw new Error('올바른 드론축구 엑셀 결과지 형식이 아닙니다.');
+          }
+
+          stopAllTimersAndAlarms();
+          state.currentSet = 1;
+          state.phase = 'idle';
+          state.leftStatus = 'onside';
+          state.rightStatus = 'onside';
+          state.timeLeft = getInitialTimerSec();
+          document.getElementById('tournamentNameInput').value = state.tournamentName;
+          document.getElementById('teamCountSelect').value = state.teams.length;
+          renderTeamInputs();
+          renderAll();
+          saveToBrowserTemp();
+          alert(`'${state.tournamentName}' 엑셀 데이터를 불러왔습니다.`);
+        } catch (err) {
+          alert('엑셀 불러오기 오류: ' + err.message);
+        } finally {
+          event.target.value = '';
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    // ================= 스마트폰 리모컨 (PeerJS WebRTC P2P) =================
+    function initPeerHost() {
+      roomCode = String(Math.floor(1000 + Math.random() * 9000));
+      peer = new Peer('dronesoccer-host-' + roomCode);
+
+      peer.on('open', () => {
+        document.getElementById('roomCodeDisplay').textContent = roomCode;
+        const baseUrl = window.location.href.split('?')[0];
+        const remoteUrl = `${baseUrl}?remote=${roomCode}`;
+        document.getElementById('qrImage').src =
+          `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(remoteUrl)}`;
+      });
+
+      peer.on('connection', (conn) => {
+        remoteConn = conn;
+        document.getElementById('remoteConnStatus').textContent = '✅ 스마트폰 리모컨 연결됨!';
+        document.getElementById('remoteConnStatus').style.color = '#10b981';
+        conn.on('open', () => broadcastStateToRemote());
+        conn.on('data', (data) => {
+          if (data.cmd === 'singleClick') handleSingleArenaClick();
+          else if (data.cmd === 'dualLeft') handleDualArenaClick('first');
+          else if (data.cmd === 'dualRight') handleDualArenaClick('second');
+          else if (data.cmd === 'startPause') handleStartPauseClick();
+          else if (data.cmd === 'nextMatch') {
+            if (state.phase === 'set_end') startNextSet();
+            else confirmAndGoNextMatch();
+          }
+        });
+      });
+    }
+
+    function broadcastStateToRemote() {
+      if (!remoteConn || !remoteConn.open) return;
+      const m = getCurrentMatch();
+      const isSecond = state.phase === 'second';
+      remoteConn.send({
+        tournamentName: state.tournamentName,
+        ruleMode: state.ruleMode,
+        totalSets: state.totalSets,
+        currentSet: state.currentSet,
+        matchNo: m.no,
+        phase: state.phase,
+        leftStatus: state.leftStatus,
+        rightStatus: state.rightStatus,
+        timeLeft: state.timeLeft,
+        firstTeam: m.firstTeam,
+        secondTeam: m.secondTeam,
+        firstScore: m.firstScore,
+        secondScore: m.secondScore,
+        activeTeam: isSecond ? m.secondTeam : m.firstTeam,
+        activeScore: isSecond ? m.secondScore : m.firstScore,
+        activeStatus: isSecond ? state.rightStatus : state.leftStatus
+      });
+    }
+
+    function openRemoteModal() {
+      document.getElementById('remoteModal').classList.add('open');
+    }
+
+    function initRemoteClient(code) {
+      const clientPeer = new Peer();
+      clientPeer.on('open', () => {
+        const conn = clientPeer.connect('dronesoccer-host-' + code);
+        remoteConn = conn;
+        conn.on('open', () => {
+          document.getElementById('rmConnBadge').textContent = `🟢 연결 완료 (방 코드: ${code})`;
+          document.getElementById('rmConnBadge').style.color = '#10b981';
+        });
+        conn.on('data', (d) => updateRemoteUI(d));
+        conn.on('close', () => {
+          document.getElementById('rmConnBadge').textContent = '🔴 연결 끊김 - 새로고침하세요';
+          document.getElementById('rmConnBadge').style.color = '#ef4444';
+        });
+      });
+    }
+
+    function updateRemoteUI(d) {
+      document.getElementById('rmTournamentName').textContent = d.tournamentName;
+      const timeStr = d.phase === 'prep' ? 'READY (예비령)' : formatMMSS(d.timeLeft);
+      const setStr = d.totalSets === 3 ? ` · ${d.currentSet}세트` : '';
+      document.getElementById('rmMatchInfo').textContent = `제${d.matchNo}경기${setStr} · ${timeStr}`;
+
+      const singleArea = document.getElementById('rmSingleArea');
+      const dualArea = document.getElementById('rmDualArea');
+
+      if (d.ruleMode === 'official') {
+        singleArea.style.display = 'none';
+        dualArea.style.display = 'grid';
+
+        applyRemoteDualBtn('rmDualLeft', d.firstTeam, d.firstScore, d.leftStatus, d.phase);
+        applyRemoteDualBtn('rmDualRight', d.secondTeam, d.secondScore, d.rightStatus, d.phase);
+      } else {
+        singleArea.style.display = 'flex';
+        dualArea.style.display = 'none';
+
+        const btn = document.getElementById('rmGiantBtn');
+        const label = document.getElementById('rmStateLabel');
+        const score = document.getElementById('rmTeamScore');
+        const hint = document.getElementById('rmHintText');
+
+        btn.className = 'remote-big-btn';
+        score.textContent = `${d.activeTeam} : ${d.activeScore}점`;
+
+        if (d.phase === 'first' || d.phase === 'second') {
+          if (d.activeStatus === 'onside') {
+            btn.classList.add('rm-onside');
+            label.textContent = '온사이드 (득점 터치)';
+            hint.textContent = '터치 시 +1점 후 오프사이드 전환';
+          } else if (d.activeStatus === 'blinking') {
+            btn.classList.add('rm-blinking');
+            label.textContent = '득점 인정! (점멸 중)';
+            hint.textContent = '잠시 후 오프사이드로 전환됩니다';
+          } else {
+            btn.classList.add('rm-offside');
+            label.textContent = '오프사이드 (재개 터치)';
+            hint.textContent = '복귀 확인 후 터치하면 온사이드 전환';
+          }
+        } else {
+          btn.classList.add('rm-idle');
+          label.textContent = d.phase === 'prep' ? '예비령 · 출발 대기' : '대기 / 종료';
+          hint.textContent = '하단 [시작 / 일시정지] 버튼으로 제어';
+        }
+      }
+    }
+
+    function applyRemoteDualBtn(prefix, teamName, score, status, phase) {
+      const btn = document.getElementById(prefix + 'Btn');
+      const stateEl = document.getElementById(prefix + 'State');
+      document.getElementById(prefix + 'Name').textContent = teamName;
+      document.getElementById(prefix + 'Score').textContent = score;
+
+      btn.className = 'remote-big-btn';
+      if (phase !== 'playing') {
+        btn.classList.add('rm-idle');
+        stateEl.textContent = phase === 'prep' ? '예비령' : '대기';
+      } else if (status === 'onside') {
+        btn.classList.add('rm-onside');
+        stateEl.textContent = '온사이드';
+      } else if (status === 'blinking') {
+        btn.classList.add('rm-blinking');
+        stateEl.textContent = '득점! 점멸';
+      } else {
+        btn.classList.add('rm-offside');
+        stateEl.textContent = '오프사이드';
+      }
+    }
+
+    function sendRemoteCmd(cmd) {
+      if (navigator.vibrate) navigator.vibrate(50);
+      if (remoteConn && remoteConn.open) {
+        remoteConn.send({ cmd });
+      }
+    }
+  </script>
+</body>
+</html>
