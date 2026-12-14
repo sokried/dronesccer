@@ -1075,7 +1075,6 @@
         <button class="btn btn-secondary" onclick="closeManualModal()">✕ 닫기</button>
       </div>
 
-      <!-- 3개 탭 버튼 -->
       <div class="manual-tabs">
         <button type="button" class="manual-tab-btn active" id="mTabHalf" onclick="switchManualTab('half')">🏟️ 하프필드 드론 축구란</button>
         <button type="button" class="manual-tab-btn" id="mTabLocal" onclick="switchManualTab('local')">⚖️ 로컬 룰 (수정·추가)</button>
@@ -1083,7 +1082,6 @@
       </div>
 
       <div class="modal-scroll-body">
-        <!-- 탭 1: 하프필드 드론 축구 설명 -->
         <div id="mSecHalf" class="manual-section active">
           <div class="info-box">
             <h4>🏟️ 하프필드 드론 축구란...</h4>
@@ -1098,7 +1096,6 @@
           </div>
         </div>
 
-        <!-- 탭 2: 로컬 룰 (대회별 명시, 제재 선택, 수정/삭제/추가 가능) -->
         <div id="mSecLocal" class="manual-section">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
             <span style="font-size:0.85rem; color:#94a3b8;">해당 대회에서만 적용되는 로컬 룰을 명시·선택하고 항목을 수정·삭제·추가할 수 있습니다.</span>
@@ -1108,7 +1105,6 @@
             </div>
           </div>
 
-          <!-- 새 로컬 룰 추가 입력 폼 -->
           <div id="addLocalRuleBox" style="display:none; background:#0f172a; border:1px solid #38bdf8; border-radius:12px; padding:12px; margin-bottom:12px;">
             <div style="font-size:0.85rem; font-weight:800; color:#38bdf8; margin-bottom:6px;">새 로컬 룰 작성</div>
             <input type="text" id="newRuleCodeInput" placeholder="조항 번호 (예: 2. 또는 1-다.)" style="width:100%; background:#1e293b; border:1px solid #475569; color:#fff; padding:6px 10px; border-radius:6px; margin-bottom:6px; font-size:0.88rem;" />
@@ -1123,7 +1119,6 @@
           <div id="localRulesListContainer"></div>
         </div>
 
-        <!-- 탭 3: 앱 사용방법 요약 -->
         <div id="mSecUsage" class="manual-section">
           <div class="info-box">
             <h4>1️⃣ 대회 준비 및 대진표 생성</h4>
@@ -1625,7 +1620,6 @@
         card.className = 'local-rule-card';
 
         if (editingRuleId === rule.id) {
-          // 수정 모드
           card.innerHTML = `
             <div style="font-size:0.82rem; color:#38bdf8; font-weight:800; margin-bottom:6px;">로컬 룰 수정</div>
             <input type="text" id="editCode_${rule.id}" value="${escapeHtml(rule.code)}" style="width:100%; background:#1e293b; border:1px solid #475569; color:#fff; padding:5px 8px; border-radius:6px; margin-bottom:6px; font-size:0.85rem;" />
@@ -1637,7 +1631,6 @@
             </div>
           `;
         } else {
-          // 일반 보기 모드
           let optionsHtml = '';
           if (rule.options && rule.options.length > 0) {
             const chips = rule.options.map(opt => {
@@ -2536,7 +2529,6 @@
         summaryRows.push([m.no, m.round, m.firstTeam, m.firstScore, m.secondScore, m.secondTeam, setCol, winner, m.done ? '완료' : '대기']);
       });
 
-      // 로컬 룰 기록 추가
       if (state.localRules && state.localRules.length > 0) {
         summaryRows.push([]);
         summaryRows.push(['[대회 적용 로컬 룰]']);
@@ -2636,17 +2628,40 @@
       reader.readAsArrayBuffer(file);
     }
 
-    // ================= 스마트폰 리모컨 (PeerJS WebRTC P2P - JSON 직렬화 및 자동 재연결) =================
+    // ================= 스마트폰 리모컨 (TURN 릴레이 서버 포함 방화벽 우회 + 양방향 PING/PONG 검증) =================
     const PEER_CONFIG = {
       debug: 1,
       config: {
         iceServers: [
           { urls: 'stun:stun.l.google.com:19302' },
           { urls: 'stun:stun1.l.google.com:19302' },
-          { urls: 'stun:stun2.l.google.com:19302' }
-        ]
+          {
+            urls: 'turn:openrelay.metered.ca:80',
+            username: 'openrelayproject',
+            credential: 'openrelayproject'
+          },
+          {
+            urls: 'turn:openrelay.metered.ca:443',
+            username: 'openrelayproject',
+            credential: 'openrelayproject'
+          },
+          {
+            urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+            username: 'openrelayproject',
+            credential: 'openrelayproject'
+          }
+        ],
+        iceCandidatePoolSize: 10
       }
     };
+
+    function setHostStatus(text, color) {
+      const el = document.getElementById('remoteConnStatus');
+      if (el) {
+        el.textContent = text;
+        el.style.color = color;
+      }
+    }
 
     function initPeerHost() {
       roomCode = String(Math.floor(1000 + Math.random() * 9000));
@@ -2658,28 +2673,18 @@
         const remoteUrl = `${baseUrl}?remote=${roomCode}`;
         document.getElementById('qrImage').src =
           `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(remoteUrl)}`;
+        setHostStatus('리모컨 QR 스캔 대기 중...', '#fbbf24');
       });
 
       peer.on('connection', (conn) => {
-        if (remoteConn && remoteConn !== conn) {
-          try { remoteConn.close(); } catch (e) {}
-        }
-        remoteConn = conn;
-
-        const updateHostConnBadge = (connected) => {
-          const el = document.getElementById('remoteConnStatus');
-          if (!el) return;
-          if (connected) {
-            el.textContent = '✅ 스마트폰 리모컨 연결됨!';
-            el.style.color = '#10b981';
-          } else {
-            el.textContent = '⚠️ 리모컨 연결 대기 중...';
-            el.style.color = '#fbbf24';
-          }
-        };
+        setHostStatus('🟡 스마트폰 접속 감지됨 (데이터 채널 개통 중...)', '#38bdf8');
 
         conn.on('open', () => {
-          updateHostConnBadge(true);
+          if (remoteConn && remoteConn !== conn) {
+            try { remoteConn.close(); } catch (e) {}
+          }
+          remoteConn = conn;
+          setHostStatus('✅ 스마트폰 리모컨 양방향 연결 완료!', '#10b981');
           broadcastStateToRemote();
         });
 
@@ -2690,7 +2695,10 @@
           }
           if (!data || !data.cmd) return;
 
-          if (data.cmd === 'sync') {
+          if (remoteConn !== conn) remoteConn = conn;
+          setHostStatus('✅ 스마트폰 리모컨 양방향 연결 완료!', '#10b981');
+
+          if (data.cmd === 'sync' || data.cmd === 'ping') {
             broadcastStateToRemote();
             return;
           }
@@ -2706,8 +2714,19 @@
           broadcastStateToRemote();
         });
 
-        conn.on('close', () => updateHostConnBadge(false));
-        conn.on('error', () => updateHostConnBadge(false));
+        conn.on('close', () => {
+          if (remoteConn === conn) {
+            setHostStatus('⚠️ 리모컨 연결 끊김 - 재연결 대기 중...', '#fbbf24');
+          }
+        });
+
+        conn.on('error', () => {
+          setHostStatus('⚠️ 통신 지연 발생 - 재시도 대기 중...', '#f59e0b');
+        });
+      });
+
+      peer.on('disconnected', () => {
+        try { peer.reconnect(); } catch (e) {}
       });
     }
 
@@ -2716,6 +2735,7 @@
       const m = getCurrentMatch();
       const isSecond = state.phase === 'second';
       const payload = {
+        type: 'STATE_UPDATE',
         tournamentName: state.tournamentName,
         ruleMode: state.ruleMode,
         totalSets: state.totalSets,
@@ -2744,12 +2764,27 @@
 
     let remoteClientPeer = null;
     let remoteTargetCode = '';
+    let remoteSyncInterval = null;
+    let isRemoteVerified = false;
+    let activeHandshakeTimeout = null;
 
     function connectToHost(code) {
-      if (!remoteClientPeer || remoteClientPeer.disconnected) return;
+      if (!remoteClientPeer) return;
+      if (remoteClientPeer.disconnected) {
+        try { remoteClientPeer.reconnect(); } catch (e) {}
+        return;
+      }
+
+      isRemoteVerified = false;
       const badge = document.getElementById('rmConnBadge');
-      badge.textContent = `🟡 전광판 연결 시도 중 (${code})...`;
+      const matchInfo = document.getElementById('rmMatchInfo');
+      badge.textContent = `🟡 방(${code}) 채널 협상 중...`;
       badge.style.color = '#fbbf24';
+
+      if (activeHandshakeTimeout) clearTimeout(activeHandshakeTimeout);
+      if (remoteConn) {
+        try { remoteConn.close(); } catch (e) {}
+      }
 
       const conn = remoteClientPeer.connect('dronesoccer-host-' + code, {
         serialization: 'json',
@@ -2757,9 +2792,17 @@
       });
       remoteConn = conn;
 
+      activeHandshakeTimeout = setTimeout(() => {
+        if (!isRemoteVerified) {
+          badge.textContent = '🟠 응답 지연 - 중계 서버로 재연결 중...';
+          badge.style.color = '#f59e0b';
+          connectToHost(code);
+        }
+      }, 6000);
+
       conn.on('open', () => {
-        badge.textContent = `🟢 연결 완료 (방 코드: ${code})`;
-        badge.style.color = '#10b981';
+        badge.textContent = `🔵 채널 열림 - 초기 데이터 요청 중...`;
+        badge.style.color = '#38bdf8';
         conn.send(JSON.stringify({ cmd: 'sync' }));
       });
 
@@ -2768,16 +2811,26 @@
         if (typeof raw === 'string') {
           try { d = JSON.parse(raw); } catch (e) { return; }
         }
+        if (!d) return;
+
+        isRemoteVerified = true;
+        if (activeHandshakeTimeout) clearTimeout(activeHandshakeTimeout);
+        badge.textContent = `🟢 양방향 실시간 연결 완료 (방 코드: ${code})`;
+        badge.style.color = '#10b981';
         updateRemoteUI(d);
       });
 
       conn.on('close', () => {
+        if (activeHandshakeTimeout) clearTimeout(activeHandshakeTimeout);
+        isRemoteVerified = false;
         badge.textContent = '🔴 연결 끊김 - 자동 재연결 중...';
         badge.style.color = '#ef4444';
+        matchInfo.textContent = '재연결 시도 중...';
         setTimeout(() => connectToHost(code), 1500);
       });
 
       conn.on('error', () => {
+        if (activeHandshakeTimeout) clearTimeout(activeHandshakeTimeout);
         badge.textContent = '⚠️ 통신 오류 - 재시도 중...';
         badge.style.color = '#f59e0b';
       });
@@ -2786,12 +2839,21 @@
     function initRemoteClient(code) {
       remoteTargetCode = code;
       remoteClientPeer = new Peer(PEER_CONFIG);
+
       remoteClientPeer.on('open', () => {
         connectToHost(code);
       });
+
       remoteClientPeer.on('disconnected', () => {
-        remoteClientPeer.reconnect();
+        try { remoteClientPeer.reconnect(); } catch (e) {}
       });
+
+      if (remoteSyncInterval) clearInterval(remoteSyncInterval);
+      remoteSyncInterval = setInterval(() => {
+        if (remoteConn && remoteConn.open) {
+          try { remoteConn.send(JSON.stringify({ cmd: 'ping' })); } catch (e) {}
+        }
+      }, 2500);
     }
 
     function updateRemoteUI(d) {
