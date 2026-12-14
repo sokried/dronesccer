@@ -2636,15 +2636,14 @@
       reader.readAsArrayBuffer(file);
     }
 
-    // ================= 스마트폰 리모컨 (PeerJS WebRTC P2P - JSON 직렬화 및 다중 STUN 적용) =================
+    // ================= 스마트폰 리모컨 (PeerJS WebRTC P2P - JSON 직렬화 및 자동 재연결) =================
     const PEER_CONFIG = {
       debug: 1,
       config: {
         iceServers: [
           { urls: 'stun:stun.l.google.com:19302' },
           { urls: 'stun:stun1.l.google.com:19302' },
-          { urls: 'stun:stun2.l.google.com:19302' },
-          { urls: 'stun:stun.services.mozilla.com' }
+          { urls: 'stun:stun2.l.google.com:19302' }
         ]
       }
     };
@@ -2662,26 +2661,36 @@
       });
 
       peer.on('connection', (conn) => {
+        if (remoteConn && remoteConn !== conn) {
+          try { remoteConn.close(); } catch (e) {}
+        }
         remoteConn = conn;
-        document.getElementById('remoteConnStatus').textContent = '✅ 스마트폰 리모컨 연결됨!';
-        document.getElementById('remoteConnStatus').style.color = '#10b981';
 
-        const sendInitState = () => {
-          broadcastStateToRemote();
-          setTimeout(broadcastStateToRemote, 300);
+        const updateHostConnBadge = (connected) => {
+          const el = document.getElementById('remoteConnStatus');
+          if (!el) return;
+          if (connected) {
+            el.textContent = '✅ 스마트폰 리모컨 연결됨!';
+            el.style.color = '#10b981';
+          } else {
+            el.textContent = '⚠️ 리모컨 연결 대기 중...';
+            el.style.color = '#fbbf24';
+          }
         };
 
-        if (conn.open) sendInitState();
-        conn.on('open', sendInitState);
+        conn.on('open', () => {
+          updateHostConnBadge(true);
+          broadcastStateToRemote();
+        });
 
         conn.on('data', (raw) => {
           let data = raw;
           if (typeof raw === 'string') {
-            try { data = JSON.parse(raw); } catch (e) { data = { cmd: raw }; }
+            try { data = JSON.parse(raw); } catch (e) { return; }
           }
           if (!data || !data.cmd) return;
 
-          if (data.cmd === 'ping' || data.cmd === 'requestSync') {
+          if (data.cmd === 'sync') {
             broadcastStateToRemote();
             return;
           }
@@ -2694,18 +2703,11 @@
             if (state.phase === 'set_end') startNextSet();
             else confirmAndGoNextMatch();
           }
-          // 명령 처리 직후 최신 상태 즉시 회신
           broadcastStateToRemote();
         });
 
-        conn.on('close', () => {
-          document.getElementById('remoteConnStatus').textContent = '⚠️ 리모컨 연결이 끊겼습니다 (재연결 대기 중)';
-          document.getElementById('remoteConnStatus').style.color = '#fbbf24';
-        });
-      });
-
-      peer.on('disconnected', () => {
-        peer.reconnect();
+        conn.on('close', () => updateHostConnBadge(false));
+        conn.on('error', () => updateHostConnBadge(false));
       });
     }
 
@@ -2733,65 +2735,63 @@
       };
       try {
         remoteConn.send(JSON.stringify(payload));
-      } catch (e) {
-        remoteConn.send(payload);
-      }
+      } catch (e) {}
     }
 
     function openRemoteModal() {
       document.getElementById('remoteModal').classList.add('open');
     }
 
-    let remoteSyncTimer = null;
-    function initRemoteClient(code) {
-      const clientPeer = new Peer(PEER_CONFIG);
+    let remoteClientPeer = null;
+    let remoteTargetCode = '';
+
+    function connectToHost(code) {
+      if (!remoteClientPeer || remoteClientPeer.disconnected) return;
       const badge = document.getElementById('rmConnBadge');
+      badge.textContent = `🟡 전광판 연결 시도 중 (${code})...`;
+      badge.style.color = '#fbbf24';
 
-      const connectToHost = () => {
-        badge.textContent = `🟡 PC 전광판 접속 중... (${code})`;
-        badge.style.color = '#fbbf24';
+      const conn = remoteClientPeer.connect('dronesoccer-host-' + code, {
+        serialization: 'json',
+        reliable: true
+      });
+      remoteConn = conn;
 
-        // serialization: 'json'을 명시해 모바일 브라우저 BinaryPack 직렬화 누락 방지
-        const conn = clientPeer.connect('dronesoccer-host-' + code, {
-          reliable: true,
-          serialization: 'json'
-        });
-        remoteConn = conn;
+      conn.on('open', () => {
+        badge.textContent = `🟢 연결 완료 (방 코드: ${code})`;
+        badge.style.color = '#10b981';
+        conn.send(JSON.stringify({ cmd: 'sync' }));
+      });
 
-        conn.on('open', () => {
-          badge.textContent = `🟢 연결 완료 (방 코드: ${code})`;
-          badge.style.color = '#10b981';
-          // 연결 직후 초기 상태 동기화 요청
-          conn.send(JSON.stringify({ cmd: 'requestSync' }));
-          clearInterval(remoteSyncTimer);
-          remoteSyncTimer = setInterval(() => {
-            if (conn.open) conn.send(JSON.stringify({ cmd: 'ping' }));
-          }, 4000);
-        });
+      conn.on('data', (raw) => {
+        let d = raw;
+        if (typeof raw === 'string') {
+          try { d = JSON.parse(raw); } catch (e) { return; }
+        }
+        updateRemoteUI(d);
+      });
 
-        conn.on('data', (raw) => {
-          let d = raw;
-          if (typeof raw === 'string') {
-            try { d = JSON.parse(raw); } catch (e) { return; }
-          }
-          updateRemoteUI(d);
-        });
+      conn.on('close', () => {
+        badge.textContent = '🔴 연결 끊김 - 자동 재연결 중...';
+        badge.style.color = '#ef4444';
+        setTimeout(() => connectToHost(code), 1500);
+      });
 
-        conn.on('close', () => {
-          clearInterval(remoteSyncTimer);
-          badge.textContent = '🔴 연결 끊김 - 3초 후 자동 재연결...';
-          badge.style.color = '#ef4444';
-          setTimeout(connectToHost, 3000);
-        });
+      conn.on('error', () => {
+        badge.textContent = '⚠️ 통신 오류 - 재시도 중...';
+        badge.style.color = '#f59e0b';
+      });
+    }
 
-        conn.on('error', () => {
-          badge.textContent = '⚠️ 통신 오류 - 재시도 중...';
-          badge.style.color = '#f59e0b';
-        });
-      };
-
-      clientPeer.on('open', connectToHost);
-      clientPeer.on('disconnected', () => clientPeer.reconnect());
+    function initRemoteClient(code) {
+      remoteTargetCode = code;
+      remoteClientPeer = new Peer(PEER_CONFIG);
+      remoteClientPeer.on('open', () => {
+        connectToHost(code);
+      });
+      remoteClientPeer.on('disconnected', () => {
+        remoteClientPeer.reconnect();
+      });
     }
 
     function updateRemoteUI(d) {
@@ -2867,12 +2867,10 @@
 
     function sendRemoteCmd(cmd) {
       if (navigator.vibrate) navigator.vibrate(50);
-      const badge = document.getElementById('rmConnBadge');
       if (remoteConn && remoteConn.open) {
         remoteConn.send(JSON.stringify({ cmd }));
-      } else {
-        badge.textContent = '⚠️ 아직 PC와 데이터 채널이 열리지 않았습니다';
-        badge.style.color = '#f87171';
+      } else if (remoteTargetCode) {
+        connectToHost(remoteTargetCode);
       }
     }
   </script>
