@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>드론축구 전광판 & 리모컨 (하프필드 / 공식경기)</title>
-  <!-- PeerJS (WebRTC 스마트폰 리모컨 연결) -->
-  <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+  <!-- MQTT over WSS (443 포트 WebSocket - 학교/기관 방화벽 통과) -->
+  <script src="https://unpkg.com/mqtt@5.5.0/dist/mqtt.min.js"></script>
   <!-- SheetJS (XLSX 엑셀 저장/불러오기 및 결과지 출력) -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
   <style>
@@ -906,7 +906,7 @@
 </head>
 <body>
 
-  <!-- 상단 고정 바 (우측 끝에 [⚙️ 설정]과 [📖 설명서] 배치) -->
+  <!-- 상단 고정 바 -->
   <header class="top-bar">
     <div class="tournament-title-box">
       <label for="tournamentNameInput">🏆 대회명</label>
@@ -942,7 +942,7 @@
       </div>
     </div>
 
-    <!-- [모드 A] 하프필드 룰: 단일 초대형 상태 출력 + 심판 클릭 버튼 -->
+    <!-- [모드 A] 하프필드 룰 -->
     <div id="singleArenaWrapper" class="single-arena-wrapper">
       <div id="giantArenaBtn" class="giant-arena-btn state-idle" onclick="handleSingleArenaClick()">
         <div class="arena-status-badge" id="arenaStatusBadge">대기 중</div>
@@ -965,9 +965,8 @@
       </div>
     </div>
 
-    <!-- [모드 B] 공식경기규정: 양측 동시 공수 상황 표시창 2분할 -->
+    <!-- [모드 B] 공식경기규정 -->
     <div id="dualArenaWrapper" class="dual-arena-wrapper">
-      <!-- 좌측 팀 (BLUE) -->
       <div id="dualBtnLeft" class="dual-arena-btn state-idle" onclick="handleDualArenaClick('first')">
         <div class="dual-status-badge" id="dualBadgeLeft">대기 중</div>
         <div class="dual-team-header">
@@ -982,7 +981,6 @@
         </div>
       </div>
 
-      <!-- 우측 팀 (RED) -->
       <div id="dualBtnRight" class="dual-arena-btn state-idle" onclick="handleDualArenaClick('second')">
         <div class="dual-status-badge" id="dualBadgeRight">대기 중</div>
         <div class="dual-team-header">
@@ -1067,7 +1065,7 @@
     </div>
   </section>
 
-  <!-- 📖 설명서 팝업 모달 (하프필드 드론 축구 / 로컬 룰 / 앱 사용방법) -->
+  <!-- 📖 설명서 팝업 모달 -->
   <div class="modal-backdrop" id="manualModal" onclick="if(event.target.id==='manualModal') closeManualModal()">
     <div class="modal-card" style="max-width: 720px; height: 86vh;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
@@ -1352,9 +1350,6 @@
     let offsideCycleStep = 0;
 
     let tempSettings = { ruleMode: 'half', totalSets: 1, matchDurationSec: 180 };
-
-    let peer = null;
-    let remoteConn = null;
     let roomCode = '';
 
     // ================= Web Audio API 시그널 & 음성 합성 =================
@@ -2628,32 +2623,13 @@
       reader.readAsArrayBuffer(file);
     }
 
-    // ================= 스마트폰 리모컨 (TURN 릴레이 서버 포함 방화벽 우회 + 양방향 PING/PONG 검증) =================
-    const PEER_CONFIG = {
-      debug: 1,
-      config: {
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:stun1.l.google.com:19302' },
-          {
-            urls: 'turn:openrelay.metered.ca:80',
-            username: 'openrelayproject',
-            credential: 'openrelayproject'
-          },
-          {
-            urls: 'turn:openrelay.metered.ca:443',
-            username: 'openrelayproject',
-            credential: 'openrelayproject'
-          },
-          {
-            urls: 'turn:openrelay.metered.ca:443?transport=tcp',
-            username: 'openrelayproject',
-            credential: 'openrelayproject'
-          }
-        ],
-        iceCandidatePoolSize: 10
-      }
-    };
+    // ================= 스마트폰 리모컨 (MQTT over WSS 443포트 - 방화벽 통과) =================
+    const MQTT_BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
+    let mqttClient = null;
+    let topicToRemote = '';
+    let topicToHost = '';
+    let remoteSyncInterval = null;
+    let isRemoteVerified = false;
 
     function setHostStatus(text, color) {
       const el = document.getElementById('remoteConnStatus');
@@ -2665,73 +2641,66 @@
 
     function initPeerHost() {
       roomCode = String(Math.floor(1000 + Math.random() * 9000));
-      peer = new Peer('dronesoccer-host-' + roomCode, PEER_CONFIG);
+      topicToRemote = `sokri/dronesoccer/${roomCode}/state`;
+      topicToHost = `sokri/dronesoccer/${roomCode}/cmd`;
 
-      peer.on('open', () => {
-        document.getElementById('roomCodeDisplay').textContent = roomCode;
-        const baseUrl = window.location.href.split('?')[0];
-        const remoteUrl = `${baseUrl}?remote=${roomCode}`;
-        document.getElementById('qrImage').src =
-          `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(remoteUrl)}`;
-        setHostStatus('리모컨 QR 스캔 대기 중...', '#fbbf24');
+      document.getElementById('roomCodeDisplay').textContent = roomCode;
+      const baseUrl = window.location.href.split('?')[0];
+      const remoteUrl = `${baseUrl}?remote=${roomCode}`;
+      document.getElementById('qrImage').src =
+        `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(remoteUrl)}`;
+
+      setHostStatus('🟡 중계 서버 접속 중...', '#38bdf8');
+
+      mqttClient = mqtt.connect(MQTT_BROKER_URL, {
+        clientId: 'ds_host_' + roomCode + '_' + Math.random().toString(16).slice(2, 6),
+        clean: true,
+        reconnectPeriod: 1500
       });
 
-      peer.on('connection', (conn) => {
-        setHostStatus('🟡 스마트폰 접속 감지됨 (데이터 채널 개통 중...)', '#38bdf8');
-
-        conn.on('open', () => {
-          if (remoteConn && remoteConn !== conn) {
-            try { remoteConn.close(); } catch (e) {}
+      mqttClient.on('connect', () => {
+        mqttClient.subscribe(topicToHost, (err) => {
+          if (!err) {
+            setHostStatus('리모컨 QR 스캔 대기 중... (서버 준비 완료)', '#fbbf24');
           }
-          remoteConn = conn;
-          setHostStatus('✅ 스마트폰 리모컨 양방향 연결 완료!', '#10b981');
-          broadcastStateToRemote();
-        });
-
-        conn.on('data', (raw) => {
-          let data = raw;
-          if (typeof raw === 'string') {
-            try { data = JSON.parse(raw); } catch (e) { return; }
-          }
-          if (!data || !data.cmd) return;
-
-          if (remoteConn !== conn) remoteConn = conn;
-          setHostStatus('✅ 스마트폰 리모컨 양방향 연결 완료!', '#10b981');
-
-          if (data.cmd === 'sync' || data.cmd === 'ping') {
-            broadcastStateToRemote();
-            return;
-          }
-
-          if (data.cmd === 'singleClick') handleSingleArenaClick();
-          else if (data.cmd === 'dualLeft') handleDualArenaClick('first');
-          else if (data.cmd === 'dualRight') handleDualArenaClick('second');
-          else if (data.cmd === 'startPause') handleStartPauseClick();
-          else if (data.cmd === 'nextMatch') {
-            if (state.phase === 'set_end') startNextSet();
-            else confirmAndGoNextMatch();
-          }
-          broadcastStateToRemote();
-        });
-
-        conn.on('close', () => {
-          if (remoteConn === conn) {
-            setHostStatus('⚠️ 리모컨 연결 끊김 - 재연결 대기 중...', '#fbbf24');
-          }
-        });
-
-        conn.on('error', () => {
-          setHostStatus('⚠️ 통신 지연 발생 - 재시도 대기 중...', '#f59e0b');
         });
       });
 
-      peer.on('disconnected', () => {
-        try { peer.reconnect(); } catch (e) {}
+      mqttClient.on('message', (topic, message) => {
+        if (topic !== topicToHost) return;
+        let data = null;
+        try {
+          data = JSON.parse(message.toString());
+        } catch (e) {
+          return;
+        }
+        if (!data || !data.cmd) return;
+
+        setHostStatus('✅ 스마트폰 리모컨 양방향 연결 완료!', '#10b981');
+
+        if (data.cmd === 'sync' || data.cmd === 'ping') {
+          broadcastStateToRemote();
+          return;
+        }
+
+        if (data.cmd === 'singleClick') handleSingleArenaClick();
+        else if (data.cmd === 'dualLeft') handleDualArenaClick('first');
+        else if (data.cmd === 'dualRight') handleDualArenaClick('second');
+        else if (data.cmd === 'startPause') handleStartPauseClick();
+        else if (data.cmd === 'nextMatch') {
+          if (state.phase === 'set_end') startNextSet();
+          else confirmAndGoNextMatch();
+        }
+        broadcastStateToRemote();
+      });
+
+      mqttClient.on('reconnect', () => {
+        setHostStatus('🟠 중계 서버 재연결 중...', '#f59e0b');
       });
     }
 
     function broadcastStateToRemote() {
-      if (!remoteConn || !remoteConn.open) return;
+      if (!mqttClient || !mqttClient.connected || !topicToRemote) return;
       const m = getCurrentMatch();
       const isSecond = state.phase === 'second';
       const payload = {
@@ -2754,106 +2723,68 @@
         activeStatus: isSecond ? state.rightStatus : state.leftStatus
       };
       try {
-        remoteConn.send(JSON.stringify(payload));
+        mqttClient.publish(topicToRemote, JSON.stringify(payload), { qos: 0 });
       } catch (e) {}
     }
 
     function openRemoteModal() {
       document.getElementById('remoteModal').classList.add('open');
+      broadcastStateToRemote();
     }
 
-    let remoteClientPeer = null;
-    let remoteTargetCode = '';
-    let remoteSyncInterval = null;
-    let isRemoteVerified = false;
-    let activeHandshakeTimeout = null;
+    function initRemoteClient(code) {
+      roomCode = code;
+      topicToRemote = `sokri/dronesoccer/${code}/state`;
+      topicToHost = `sokri/dronesoccer/${code}/cmd`;
 
-    function connectToHost(code) {
-      if (!remoteClientPeer) return;
-      if (remoteClientPeer.disconnected) {
-        try { remoteClientPeer.reconnect(); } catch (e) {}
-        return;
-      }
-
-      isRemoteVerified = false;
       const badge = document.getElementById('rmConnBadge');
-      const matchInfo = document.getElementById('rmMatchInfo');
-      badge.textContent = `🟡 방(${code}) 채널 협상 중...`;
+      badge.textContent = `🟡 방(${code}) 중계 서버 연결 중...`;
       badge.style.color = '#fbbf24';
 
-      if (activeHandshakeTimeout) clearTimeout(activeHandshakeTimeout);
-      if (remoteConn) {
-        try { remoteConn.close(); } catch (e) {}
-      }
-
-      const conn = remoteClientPeer.connect('dronesoccer-host-' + code, {
-        serialization: 'json',
-        reliable: true
+      mqttClient = mqtt.connect(MQTT_BROKER_URL, {
+        clientId: 'ds_remote_' + code + '_' + Math.random().toString(16).slice(2, 6),
+        clean: true,
+        reconnectPeriod: 1500
       });
-      remoteConn = conn;
 
-      activeHandshakeTimeout = setTimeout(() => {
-        if (!isRemoteVerified) {
-          badge.textContent = '🟠 응답 지연 - 중계 서버로 재연결 중...';
-          badge.style.color = '#f59e0b';
-          connectToHost(code);
-        }
-      }, 6000);
-
-      conn.on('open', () => {
-        badge.textContent = `🔵 채널 열림 - 초기 데이터 요청 중...`;
+      mqttClient.on('connect', () => {
+        badge.textContent = `🔵 서버 접속됨 - 전광판 응답 대기 중 (${code})`;
         badge.style.color = '#38bdf8';
-        conn.send(JSON.stringify({ cmd: 'sync' }));
+        mqttClient.subscribe(topicToRemote, (err) => {
+          if (!err) {
+            mqttClient.publish(topicToHost, JSON.stringify({ cmd: 'sync' }));
+          }
+        });
       });
 
-      conn.on('data', (raw) => {
-        let d = raw;
-        if (typeof raw === 'string') {
-          try { d = JSON.parse(raw); } catch (e) { return; }
+      mqttClient.on('message', (topic, message) => {
+        if (topic !== topicToRemote) return;
+        let d = null;
+        try {
+          d = JSON.parse(message.toString());
+        } catch (e) {
+          return;
         }
         if (!d) return;
 
         isRemoteVerified = true;
-        if (activeHandshakeTimeout) clearTimeout(activeHandshakeTimeout);
         badge.textContent = `🟢 양방향 실시간 연결 완료 (방 코드: ${code})`;
         badge.style.color = '#10b981';
         updateRemoteUI(d);
       });
 
-      conn.on('close', () => {
-        if (activeHandshakeTimeout) clearTimeout(activeHandshakeTimeout);
+      mqttClient.on('reconnect', () => {
         isRemoteVerified = false;
-        badge.textContent = '🔴 연결 끊김 - 자동 재연결 중...';
-        badge.style.color = '#ef4444';
-        matchInfo.textContent = '재연결 시도 중...';
-        setTimeout(() => connectToHost(code), 1500);
-      });
-
-      conn.on('error', () => {
-        if (activeHandshakeTimeout) clearTimeout(activeHandshakeTimeout);
-        badge.textContent = '⚠️ 통신 오류 - 재시도 중...';
+        badge.textContent = '🟠 연결 재시도 중...';
         badge.style.color = '#f59e0b';
-      });
-    }
-
-    function initRemoteClient(code) {
-      remoteTargetCode = code;
-      remoteClientPeer = new Peer(PEER_CONFIG);
-
-      remoteClientPeer.on('open', () => {
-        connectToHost(code);
-      });
-
-      remoteClientPeer.on('disconnected', () => {
-        try { remoteClientPeer.reconnect(); } catch (e) {}
       });
 
       if (remoteSyncInterval) clearInterval(remoteSyncInterval);
       remoteSyncInterval = setInterval(() => {
-        if (remoteConn && remoteConn.open) {
-          try { remoteConn.send(JSON.stringify({ cmd: 'ping' })); } catch (e) {}
+        if (mqttClient && mqttClient.connected) {
+          mqttClient.publish(topicToHost, JSON.stringify({ cmd: isRemoteVerified ? 'ping' : 'sync' }));
         }
-      }, 2500);
+      }, 2000);
     }
 
     function updateRemoteUI(d) {
@@ -2929,10 +2860,8 @@
 
     function sendRemoteCmd(cmd) {
       if (navigator.vibrate) navigator.vibrate(50);
-      if (remoteConn && remoteConn.open) {
-        remoteConn.send(JSON.stringify({ cmd }));
-      } else if (remoteTargetCode) {
-        connectToHost(remoteTargetCode);
+      if (mqttClient && mqttClient.connected && topicToHost) {
+        mqttClient.publish(topicToHost, JSON.stringify({ cmd }), { qos: 0 });
       }
     }
   </script>
