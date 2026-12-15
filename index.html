@@ -1572,7 +1572,7 @@
       if (audioCtx.state === 'suspended') audioCtx.resume();
     }
 
-    function playTone(freq, duration, type = 'sine', volume = 0.35, delay = 0) {
+    function playTone(freq, duration, type = 'sine', volume = 0.7, delay = 0) {
       ensureAudio();
       const startTime = audioCtx.currentTime + delay;
       const osc = audioCtx.createOscillator();
